@@ -93,3 +93,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -tags "desktop,produc
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o share-renew ./cmd/share-renew
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o share-renew ./cmd/share-renew
 ```
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源。
