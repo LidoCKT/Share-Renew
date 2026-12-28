@@ -4,13 +4,53 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/LidoCKT/Share-Renew/internal/provider"
 )
+
+func validateDownloadResponse(resp *http.Response, fallbackName string) (string, int64, error) {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", -1, fmt.Errorf("返回 HTTP %d", resp.StatusCode)
+	}
+	cd := resp.Header.Get("Content-Disposition")
+	realName := ParseContentDispositionFilename(cd)
+	if realName == "" {
+		realName = fallbackName
+	}
+
+	dispType := ""
+	if cd != "" {
+		if dt, _, err := mime.ParseMediaType(cd); err == nil {
+			dispType = strings.ToLower(dt)
+		}
+	}
+	mediaType := ""
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		if mt, _, err := mime.ParseMediaType(ct); err == nil {
+			mediaType = strings.ToLower(mt)
+		}
+	}
+	if (mediaType == "text/html" || mediaType == "application/xhtml+xml") && dispType != "attachment" {
+		return "", -1, fmt.Errorf("疑似返回了错误网页 (%s)，可能密码错误、链接已过期或触发限流", mediaType)
+	}
+
+	var expectedSize int64 = -1
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		if parsed, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil && parsed >= 0 {
+			expectedSize = parsed
+		}
+	}
+	if expectedSize < 0 && cd == "" {
+		return "", -1, fmt.Errorf("响应缺少 Content-Length 与 Content-Disposition，疑似异常响应")
+	}
+	return realName, expectedSize, nil
+}
 
 func probeRemoteFile(ctx context.Context, client *http.Client, pageURL, fileID, key, fallbackName string) (string, int64, error) {
 	dlURL, err := BuildDownloadURL(pageURL, fileID, key)
@@ -26,18 +66,9 @@ func probeRemoteFile(ctx context.Context, client *http.Client, pageURL, fileID, 
 		return "", -1, err
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", -1, fmt.Errorf("探测返回 HTTP %d", resp.StatusCode)
-	}
-	realName := ParseContentDispositionFilename(resp.Header.Get("Content-Disposition"))
-	if realName == "" {
-		realName = fallbackName
-	}
-	var expectedSize int64 = -1
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
-		if parsed, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil && parsed >= 0 {
-			expectedSize = parsed
-		}
+	realName, expectedSize, err := validateDownloadResponse(resp, fallbackName)
+	if err != nil {
+		return "", -1, fmt.Errorf("探测失败: %w", err)
 	}
 	return realName, expectedSize, nil
 }
@@ -61,23 +92,13 @@ func downloadOneFile(
 		return "", 0, fmt.Errorf("下载请求失败: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", 0, fmt.Errorf("下载返回 HTTP %d", resp.StatusCode)
-	}
 
-	realName := ParseContentDispositionFilename(resp.Header.Get("Content-Disposition"))
-	if realName == "" {
-		realName = fallbackName
+	realName, expectedSize, err := validateDownloadResponse(resp, fallbackName)
+	if err != nil {
+		return "", 0, fmt.Errorf("下载失败: %w", err)
 	}
 	if realName == "" {
 		realName = filepath.Base(destPath)
-	}
-
-	var expectedSize int64 = -1
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
-		if parsed, err := strconv.ParseInt(cl, 10, 64); err == nil && parsed >= 0 {
-			expectedSize = parsed
-		}
 	}
 
 	tempPath := destPath + ".dl"

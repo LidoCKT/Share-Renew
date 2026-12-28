@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/LidoCKT/Share-Renew/internal/httpclient"
@@ -32,6 +33,11 @@ type Options struct {
 }
 
 func DefaultTempBase() string {
+	if runtime.GOOS == "darwin" {
+		if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+			return filepath.Join(cacheDir, "Share-Renew")
+		}
+	}
 	exe, err := os.Executable()
 	if err == nil {
 		return filepath.Dir(exe)

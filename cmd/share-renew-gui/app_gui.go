@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -106,11 +108,28 @@ func (a *App) shutdown(ctx context.Context) {
 }
 
 func (a *App) defaultTempBase() string {
-	exe, err := os.Executable()
-	if err == nil {
-		return filepath.Join(filepath.Dir(exe), httpclient.TempDirName)
+	return filepath.Join(engine.DefaultTempBase(), httpclient.TempDirName)
+}
+
+func (a *App) OpenTempDir(customDir string) error {
+	base := strings.TrimSpace(customDir)
+	var target string
+	if base != "" {
+		target = filepath.Join(base, httpclient.TempDirName)
+	} else {
+		target = a.defaultTempBase()
 	}
-	return httpclient.TempDirName
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return fmt.Errorf("无法创建临时目录: %w", err)
+	}
+	switch goruntime.GOOS {
+	case "darwin":
+		return exec.Command("open", target).Start()
+	case "windows":
+		return exec.Command("explorer", target).Start()
+	default:
+		return exec.Command("xdg-open", target).Start()
+	}
 }
 
 func (a *App) Init() InitPayload {
@@ -374,11 +393,8 @@ func (a *App) StartRenew(req RenewRequest) error {
 	}
 
 	s := store.LoadSettings()
-	if s.RememberProxy {
-		s.Proxy = strings.TrimSpace(req.Proxy)
-	} else {
-		s.Proxy = ""
-	}
+	s.RememberProxy = true
+	s.Proxy = strings.TrimSpace(req.Proxy)
 	s.Timeout = timeoutSec
 	s.Verify = req.Verify
 	s.KeepTemp = req.KeepTemp

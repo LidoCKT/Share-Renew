@@ -23,6 +23,10 @@
               <h1>Share-Renew</h1>
               <span id="versionBadge" class="version-pill">v1.0.0</span>
               <span id="platformBadge" class="platform-pill hidden">GigaFile</span>
+              <button id="proxyBadge" type="button" class="proxy-pill hidden" title="点击前往默认设置修改代理">
+                <span class="dot primary sm"></span>
+                <span id="proxyBadgeText" class="mono"></span>
+              </button>
             </div>
             <p class="subtitle">GigaFile &amp; Transfer.it 统一链接续期工具</p>
           </div>
@@ -112,58 +116,49 @@
           </div>
         </section>
 
-        <!-- Transfer.it Extra Metadata Options -->
-        <section id="tiExtraWrap" class="subcard hidden">
-          <div class="grid-2">
-            <div class="field compact">
-              <label for="tiTitleInput" class="label-sm">新标题（留空保留原标题）</label>
-              <input id="tiTitleInput" type="text" class="input sm" placeholder="保留原标题" autocomplete="off" />
+        <!-- Collapsible Transfer.it Extra Metadata Options -->
+        <section id="tiExtraWrap" class="fold-card hidden">
+          <button id="metaToggle" type="button" class="fold-toggle">
+            <span class="fold-title">
+              <span id="metaArrow" class="meta-arrow">▸</span>
+              <span>自定义新标题 / 新密码 / 新留言（留空保持原样）</span>
+            </span>
+            <span id="metaBadge" class="fold-badge hidden">已修改 0 项</span>
+          </button>
+          <div id="metaBody" class="fold-body hidden">
+            <div class="grid-2">
+              <div class="field compact">
+                <label for="tiTitleInput" class="label-sm">新标题（留空保留原标题）</label>
+                <input id="tiTitleInput" type="text" class="input sm" placeholder="保留原标题" autocomplete="off" />
+              </div>
+              <div class="field compact">
+                <label for="tiNewPassInput" class="label-sm">新密码（不继承旧密码）</label>
+                <input id="tiNewPassInput" type="text" class="input sm" placeholder="留空表示无密码" autocomplete="off" />
+              </div>
             </div>
             <div class="field compact">
-              <label for="tiNewPassInput" class="label-sm">新密码（不继承旧密码）</label>
-              <input id="tiNewPassInput" type="text" class="input sm" placeholder="留空表示无密码" autocomplete="off" />
+              <label for="tiMsgInput" class="label-sm">新留言（留空保留原留言）</label>
+              <input id="tiMsgInput" type="text" class="input sm" placeholder="保留原留言" autocomplete="off" />
             </div>
           </div>
-          <div class="field compact">
-            <label for="tiMsgInput" class="label-sm">新留言（留空保留原留言）</label>
-            <input id="tiMsgInput" type="text" class="input sm" placeholder="保留原留言" autocomplete="off" />
-          </div>
-          <label class="check">
-            <input id="tiZipChk" type="checkbox" checked />
-            <span>优先使用服务端预打包 ZIP Range 快速下载（多文件加速，失败自动回退）</span>
-          </label>
         </section>
 
-        <!-- Proxy & Common Options Card -->
-        <section class="subcard">
-          <div class="proxy-grid">
-            <div class="field compact">
-              <label for="proxyInput" class="label-sm">代理地址（可选，支持 socks5h / socks5 / socks4 / http / https）</label>
-              <input id="proxyInput" type="text" class="input sm mono"
-                placeholder="socks5h://127.0.0.1:1080（省略协议头默认 socks5h://）" autocomplete="off" spellcheck="false" />
-            </div>
-            <div class="field compact">
-              <label for="timeoutInput" class="label-sm">超时（秒）</label>
-              <input id="timeoutInput" type="number" min="5" max="600" value="30" class="input sm tabular" />
-            </div>
+        <!-- Actions & Quick Checks -->
+        <section class="actions-split">
+          <div class="actions">
+            <button id="startBtn" class="btn primary lg">开始续期</button>
+            <button id="cancelBtn" class="btn danger hidden">取消任务</button>
           </div>
           <div class="checks-row">
             <label class="check">
               <input id="verifyChk" type="checkbox" checked />
-              <span>上传后校验完整性</span>
+              <span>上传后校验</span>
             </label>
             <label class="check">
               <input id="keepTempChk" type="checkbox" />
-              <span>完成后保留临时文件</span>
+              <span>保留临时文件</span>
             </label>
           </div>
-        </section>
-
-        <!-- Actions -->
-        <section class="actions">
-          <button id="startBtn" class="btn primary lg">开始续期</button>
-          <button id="cancelBtn" class="btn danger hidden">取消任务</button>
-          <span class="hint hide-sm">保留原文件名 · 断点复用缓存</span>
         </section>
 
         <!-- Progress Panel -->
@@ -265,11 +260,37 @@
       <!-- TAB 4: Settings -->
       <main id="tab-settings" class="tab-panel hidden">
         <div class="subcard settings-card">
-          <div class="section-title">偏好与外观</div>
+          <div class="section-title">网络与传输</div>
+          <div class="proxy-grid">
+            <div class="field compact">
+              <label for="setProxyInput" class="label-sm">代理地址（留空直连，支持 socks5h / socks5 / socks4 / http / https）</label>
+              <input id="setProxyInput" type="text" class="input sm mono"
+                placeholder="socks5h://127.0.0.1:1080（省略协议头默认 socks5h://）" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field compact">
+              <label for="setTimeoutInput" class="label-sm">超时（秒）</label>
+              <input id="setTimeoutInput" type="number" min="5" max="600" value="30" class="input sm tabular" />
+            </div>
+          </div>
           <label class="setting-row">
-            <span>记住上次使用的代理地址</span>
-            <input id="setRememberProxy" type="checkbox" checked />
+            <span>Transfer.it 优先使用服务端预打包 ZIP Range 快速下载（失败自动回退）</span>
+            <input id="setZipChk" type="checkbox" checked />
           </label>
+        </div>
+
+        <div class="subcard settings-card">
+          <div class="section-title">临时下载目录</div>
+          <p class="hint">续期时会先把文件下载至此目录，完成后默认自动清理（失败时保留以便复用）。macOS 默认置于 Caches（避开 .app 包内部，Time Machine 自动跳过）。</p>
+          <div class="input-row">
+            <input id="setTempDir" type="text" class="input sm mono" readonly placeholder="默认临时目录" />
+            <button id="openTempBtn" class="btn secondary sm">打开目录</button>
+            <button id="pickTempBtn" class="btn secondary sm">浏览...</button>
+            <button id="resetTempBtn" class="btn secondary sm">重置</button>
+          </div>
+        </div>
+
+        <div class="subcard settings-card">
+          <div class="section-title">偏好与外观</div>
           <label class="setting-row">
             <span>启动时自动检测剪贴板中的 gigafile / transfer.it 链接</span>
             <input id="setAutoClip" type="checkbox" checked />
@@ -281,16 +302,6 @@
               <option value="light">浅色</option>
               <option value="dark">深色</option>
             </select>
-          </div>
-        </div>
-
-        <div class="subcard settings-card">
-          <div class="section-title">临时下载目录</div>
-          <p class="hint">续期时会先把文件下载至此目录，完成后默认自动清理（失败时保留以便复用）。</p>
-          <div class="input-row">
-            <input id="setTempDir" type="text" class="input sm mono" readonly placeholder="默认（程序所在目录 / share-renew-temp）" />
-            <button id="pickTempBtn" class="btn secondary sm">浏览...</button>
-            <button id="resetTempBtn" class="btn secondary sm">重置</button>
           </div>
         </div>
 

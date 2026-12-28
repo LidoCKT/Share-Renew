@@ -151,6 +151,86 @@ func TestDownloadCacheReuse(t *testing.T) {
 	}
 }
 
+func TestRejectHTTPErrorHTMLAndMissingHeaders(t *testing.T) {
+	// 1. HTTP 200 text/html without attachment must fail.
+	htmlClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			h := make(http.Header)
+			h.Set("Content-Type", "text/html; charset=UTF-8")
+			h.Set("Content-Length", "19")
+			return &http.Response{
+				StatusCode: 200,
+				Header:     h,
+				Body:       io.NopCloser(strings.NewReader("<html>error!</html>")),
+				Request:    req,
+			}, nil
+		}),
+	}
+	dest := filepath.Join(t.TempDir(), "movie.mkv")
+	if _, _, err := downloadOneFile(context.Background(), htmlClient, "https://28.gigafile.nu/x", "x", "", dest, "movie.mkv", nil); err == nil {
+		t.Fatal("expected HTML error page to be rejected")
+	}
+
+	// 2. Real .html file with attachment disposition must be allowed.
+	attClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			h := make(http.Header)
+			h.Set("Content-Type", "text/html; charset=UTF-8")
+			h.Set("Content-Disposition", `attachment; filename="page.html"`)
+			h.Set("Content-Length", "12")
+			return &http.Response{
+				StatusCode: 200,
+				Header:     h,
+				Body:       io.NopCloser(strings.NewReader("<h1>ok</h1>\n")),
+				Request:    req,
+			}, nil
+		}),
+	}
+	destHTML := filepath.Join(t.TempDir(), "page.html")
+	if name, sz, err := downloadOneFile(context.Background(), attClient, "https://28.gigafile.nu/x", "x", "", destHTML, "page.html", nil); err != nil || name != "page.html" || sz != 12 {
+		t.Fatalf("expected valid html attachment to pass: name=%q sz=%d err=%v", name, sz, err)
+	}
+
+	// 3. Missing both Content-Length and Content-Disposition must fail.
+	emptyHdrClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: 200,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("mystery")),
+				Request:    req,
+			}, nil
+		}),
+	}
+	if _, _, err := probeRemoteFile(context.Background(), emptyHdrClient, "https://28.gigafile.nu/x", "x", "", "file.bin"); err == nil {
+		t.Fatal("expected response missing both headers to be rejected")
+	}
+
+	// 4. HTTP 200 text/html without Content-Disposition must be rejected even when fallbackName is index.html.
+	destIndex := filepath.Join(t.TempDir(), "index.html")
+	if _, _, err := downloadOneFile(context.Background(), htmlClient, "https://28.gigafile.nu/x", "x", "", destIndex, "index.html", nil); err == nil {
+		t.Fatal("expected HTML error page without Content-Disposition to be rejected even for index.html fallbackName")
+	}
+
+	// 5. verifySingleHeader must report missing Content-Length clearly when Content-Disposition is present.
+	noCLClient := &http.Client{
+		Transport: rtFunc(func(req *http.Request) (*http.Response, error) {
+			h := make(http.Header)
+			h.Set("Content-Disposition", `attachment; filename="file.bin"`)
+			return &http.Response{
+				StatusCode: 200,
+				Header:     h,
+				Body:       io.NopCloser(strings.NewReader("mystery")),
+				Request:    req,
+			}, nil
+		}),
+	}
+	err := verifySingleHeader(context.Background(), noCLClient, "https://28.gigafile.nu/x", "x", "file.bin", 7)
+	if err == nil || !strings.Contains(err.Error(), "响应缺少 Content-Length，无法校验大小") {
+		t.Fatalf("expected missing Content-Length error, got: %v", err)
+	}
+}
+
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }

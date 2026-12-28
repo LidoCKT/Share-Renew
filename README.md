@@ -22,11 +22,13 @@
   - `darwin-arm64` / `darwin-amd64`：CLI `.tar.gz` 与 Wails WKWebView GUI `.zip`（内含 `Share-Renew.app`）。
 - **代理全协议支持**：内置 `socks5h`、`socks5`、`socks4a`、`socks4`、`http`、`https`（省略协议头默认 `socks5h://`），留空时自动尊重环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`。
 - **完整校验与断点复用**：默认开启上传后校验；失败保留临时文件，重试时复用已下载完整的本地文件，无需重复拉取大文件。
+- **GUI 设置集中与交互优化**：代理地址、超时（秒）与 Transfer.it 预打包 ZIP Range 优先选项统一位于「默认设置」标签页，配置代理后顶栏显示代理状态徽标（点击可跳转修改）；Transfer.it 附加元数据字段（新标题 / 新密码 / 新留言）支持折叠，折叠且已填写时显示「已修改 N 项」徽标。
 
 ### GigaFile
 - 动态从官网 `gf_meter.js` 获取实时保存期限（去除 JS 注释，失败回退 `5/7/14/30/60/100/150` 天），`--help` 短超时实时展示。
 - 保留原域名与重定向后 `r.url` Cookie 一致性；多文件按独立子目录隔离并保留真实原始文件名（不叠加 `01_` 前缀）。
 - 10 MB 分块 / 4 并发上传，严格按序完成收尾（最后 1 字节保序屏障），避免高速线路下服务端丢块。
+- 下载、探测与校验均检查 `Content-Type` / `Content-Disposition`，自动拒绝 HTTP 200 HTML 错误页（如密码错误、链接过期、触发限流）以及同时缺少 `Content-Length` 与 `Content-Disposition` 的异常响应。
 - 仅读新链接 `Content-Length` 响应头校验完整性，支持 `matomete` 打包或独立链接。
 
 ### Transfer.it
@@ -41,11 +43,15 @@
 
 ### 桌面图形界面（Windows / macOS）
 
-- **Windows**：直接双击 `share-renew-gui-win-x64.exe`（基于系统自带 Edge WebView2，无需额外安装运行库）。
-- **macOS**：解压 `share-renew-gui-darwin-*.zip` 获取 `Share-Renew.app`。由于构建产物未进行 Apple 公证签名，首次打开若被 Gatekeeper 拦截，请**右键 → 打开**，或执行：
-  ```bash
-  xattr -cr Share-Renew.app
-  ```
+- **Windows**：直接双击 `share-renew-gui-win-x64.exe`（基于系统自带 Edge WebView2，无需额外安装运行库）；默认临时下载目录位于 `.exe` 同级的 `share-renew-temp`。
+- **macOS**：解压 `share-renew-gui-darwin-*.zip` 获取 `Share-Renew.app`。应用采用免费的本地 ad-hoc 签名（`codesign --force --deep --sign -`），未经过 Apple 公证——Apple Silicon 上不会报错「已损坏」，但首次打开仍会被 Gatekeeper 提示未验证开发者：
+  - **macOS 15 / 26**：首次双击 → 点击「完成」→ 打开「系统设置 → 隐私与安全性」→ 向下滚动找到 `Share-Renew` → 点击「仍要打开」；
+  - 或在终端移除隔离属性后直接打开：
+    ```bash
+    xattr -cr Share-Renew.app
+    ```
+  - 默认临时下载目录为 `~/Library/Caches/Share-Renew/share-renew-temp`（位于 `.app` 包外部，Time Machine 会自动跳过）。
+- **目录直达**：「默认设置」标签页提供「打开目录」按钮，可一键打开当前临时下载目录。
 
 ### 命令行（CLI）
 

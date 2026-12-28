@@ -118,6 +118,27 @@
     }
   }
 
+  function updateProxyBadge(rawProxy) {
+    const val = (rawProxy || "").trim();
+    const badge = $("proxyBadge");
+    if (!val) {
+      badge.classList.add("hidden");
+      return;
+    }
+    const short = val.replace(/^[a-z0-9]+:\/\//i, "");
+    $("proxyBadgeText").textContent = "代理 " + short;
+    badge.title = `当前代理: ${val}（点击修改）`;
+    badge.classList.remove("hidden");
+  }
+
+  function updateMetaBadge() {
+    const count = [$("tiTitleInput"), $("tiNewPassInput"), $("tiMsgInput")]
+      .filter((el) => el && el.value.trim() !== "").length;
+    const badge = $("metaBadge");
+    badge.classList.toggle("hidden", count === 0);
+    badge.textContent = `已修改 ${count} 项`;
+  }
+
   function currentLifetimes() {
     if (activePlatform === "transferit") {
       return tiIdentity === "account" ? tiAccountLifetimes : tiGuestLifetimes;
@@ -187,8 +208,8 @@
     $("startBtn").disabled = on;
     $("startBtn").textContent = on ? "续期进行中..." : "开始续期";
     $("cancelBtn").classList.toggle("hidden", !on);
-    ["urlInput", "pasteBtn", "peekBtn", "keyInput", "proxyInput", "timeoutInput",
-      "verifyChk", "keepTempChk", "tiTitleInput", "tiNewPassInput", "tiMsgInput", "tiZipChk"].forEach((id) => {
+    ["urlInput", "pasteBtn", "peekBtn", "keyInput",
+      "verifyChk", "keepTempChk", "tiTitleInput", "tiNewPassInput", "tiMsgInput"].forEach((id) => {
       $(id).disabled = on;
     });
     document.querySelectorAll(".seg-btn, .seg-btn-id").forEach((b) => { b.disabled = on; });
@@ -228,6 +249,26 @@
 
   function hideError() {
     $("errorPanel").classList.add("hidden");
+  }
+
+  let settingsTipTimer = null;
+
+  function showSettingsTip(msg, isError = false) {
+    const tip = $("settingsSavedTip");
+    if (settingsTipTimer) {
+      clearTimeout(settingsTipTimer);
+      settingsTipTimer = null;
+    }
+    tip.textContent = msg;
+    tip.classList.toggle("error", isError);
+    tip.classList.toggle("success", !isError);
+    tip.classList.remove("hidden");
+    if (!isError) {
+      settingsTipTimer = setTimeout(() => {
+        tip.classList.add("hidden");
+        settingsTipTimer = null;
+      }, 1800);
+    }
   }
 
   function copyWithFeedback(text, btn, defaultText) {
@@ -325,7 +366,7 @@
     $("lifeDot").className = "dot";
     $("lifePillLabel").textContent = "刷新中...";
     try {
-      const res = await api().RefreshGigafileLifetimes($("proxyInput").value || "");
+      const res = await api().RefreshGigafileLifetimes($("setProxyInput").value || "");
       if (res && Array.isArray(res.lifetimes) && res.lifetimes.length) {
         const keep = res.lifetimes.includes(selectedLifetime);
         gfLifetimes = res.lifetimes;
@@ -350,7 +391,7 @@
     $("peekBtn").disabled = true;
     $("peekBtn").textContent = "解析中...";
     try {
-      const info = await api().PeekLink(raw, $("proxyInput").value || "", parseInt($("timeoutInput").value, 10) || 15);
+      const info = await api().PeekLink(raw, $("setProxyInput").value || "", parseInt($("setTimeoutInput").value, 10) || 15);
       if (info && info.platform === "transferit") {
         $("peekTitle").textContent = info.title || "未命名 Transfer";
         const parts = [`${info.file_count} 文件`];
@@ -379,22 +420,33 @@
     }
   }
 
+  function switchTab(target) {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === target));
+    ["renew", "history", "account", "settings"].forEach((t) => {
+      $(`tab-${t}`).classList.toggle("hidden", t !== target);
+    });
+    scheduleFitWindow(true);
+  }
+
   function wireTabs() {
     document.querySelectorAll(".tab-btn").forEach((btn) => {
-      btn.onclick = () => {
-        const target = btn.dataset.tab;
-        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        ["renew", "history", "account", "settings"].forEach((t) => {
-          $(`tab-${t}`).classList.toggle("hidden", t !== target);
-        });
-        scheduleFitWindow(true);
-      };
+      btn.onclick = () => switchTab(btn.dataset.tab);
     });
+    $("proxyBadge").onclick = () => switchTab("settings");
   }
 
   function wireControls() {
     $("urlInput").addEventListener("input", (e) => updatePlatformUI(e.target.value));
     $("peekBtn").onclick = peekCurrentLink;
+
+    $("metaToggle").onclick = () => {
+      const hidden = $("metaBody").classList.toggle("hidden");
+      $("metaArrow").classList.toggle("open", !hidden);
+      scheduleFitWindow(true);
+    };
+    ["tiTitleInput", "tiNewPassInput", "tiMsgInput"].forEach((id) => {
+      $(id).addEventListener("input", updateMetaBadge);
+    });
 
     document.querySelectorAll(".seg-btn").forEach((b) => {
       b.onclick = () => setMultiMode(b.dataset.multi);
@@ -470,12 +522,12 @@
         password: $("keyInput").value || "",
         lifetime: selectedLifetime,
         multi_mode: multiMode,
-        proxy: ($("proxyInput").value || "").trim(),
-        timeout: parseInt($("timeoutInput").value, 10) || 30,
+        proxy: ($("setProxyInput").value || "").trim(),
+        timeout: parseInt($("setTimeoutInput").value, 10) || 30,
         verify: $("verifyChk").checked,
         keep_temp: $("keepTempChk").checked,
         temp_dir: $("setTempDir").dataset.raw || "",
-        use_zip_fast: $("tiZipChk").checked,
+        use_zip_fast: $("setZipChk").checked,
         title: ($("tiTitleInput").value || "").trim(),
         message: ($("tiMsgInput").value || "").trim(),
         new_password: $("tiNewPassInput").value || "",
@@ -485,6 +537,7 @@
       setRunning(true);
       try {
         await api().StartRenew(req);
+        updateProxyBadge(req.proxy);
       } catch (err) {
         setRunning(false);
         $("progressPanel").classList.add("hidden");
@@ -514,7 +567,7 @@
           email: ($("megaEmailInput").value || "").trim(),
           password: $("megaPassInput").value || "",
           mfa: ($("megaMfaInput").value || "").trim(),
-          proxy: ($("proxyInput").value || "").trim(),
+          proxy: ($("setProxyInput").value || "").trim(),
           save_password: $("megaSavePassChk").checked,
         });
         if (res.mfa_required) {
@@ -550,6 +603,17 @@
       scheduleFitWindow(true);
     };
 
+    $("openTempBtn").onclick = async () => {
+      if (!api() || !api().OpenTempDir) return;
+      try {
+        await api().OpenTempDir($("setTempDir").dataset.raw || "");
+        if ($("settingsSavedTip").classList.contains("error")) {
+          $("settingsSavedTip").classList.add("hidden");
+        }
+      } catch (err) {
+        showSettingsTip("打开目录失败: " + String(err), true);
+      }
+    };
     $("pickTempBtn").onclick = async () => {
       if (!api()) return;
       try {
@@ -568,23 +632,27 @@
 
     $("saveSettingsBtn").onclick = async () => {
       if (!api()) return;
-      const remember = $("setRememberProxy").checked;
+      const proxyVal = ($("setProxyInput").value || "").trim();
       const payload = {
-        remember_proxy: remember,
-        proxy: remember ? ($("proxyInput").value || "").trim() : "",
+        remember_proxy: true,
+        proxy: proxyVal,
         auto_clipboard: $("setAutoClip").checked,
         theme: $("setTheme").value || "system",
-        timeout: parseInt($("timeoutInput").value, 10) || 30,
+        timeout: parseInt($("setTimeoutInput").value, 10) || 30,
         verify: $("verifyChk").checked,
         keep_temp: $("keepTempChk").checked,
         temp_dir: $("setTempDir").dataset.raw || "",
         gigafile_multi_mode: multiMode,
-        transferit_use_zip: $("tiZipChk").checked,
+        transferit_use_zip: $("setZipChk").checked,
       };
-      await api().SaveSettings(payload);
-      applyTheme(payload.theme);
-      $("settingsSavedTip").classList.remove("hidden");
-      setTimeout(() => $("settingsSavedTip").classList.add("hidden"), 1800);
+      try {
+        await api().SaveSettings(payload);
+        applyTheme(payload.theme);
+        updateProxyBadge(proxyVal);
+        showSettingsTip("已保存 ✓", false);
+      } catch (err) {
+        showSettingsTip("保存失败: " + String(err), true);
+      }
     };
   }
 
@@ -679,7 +747,11 @@
         if (it.delkey) {
           const dk = document.createElement("span");
           dk.className = "result-delkey";
-          dk.innerHTML = `删除码: <code class="mono">${it.delkey}</code>`;
+          dk.appendChild(document.createTextNode("删除码: "));
+          const code = document.createElement("code");
+          code.className = "mono";
+          code.textContent = it.delkey;
+          dk.appendChild(code);
           row.appendChild(dk);
         }
         container.appendChild(row);
@@ -713,19 +785,20 @@
       const payload = await api().Init();
       $("versionBadge").textContent = payload.version || "v1.0.0";
       const s = payload.settings || {};
-      $("setRememberProxy").checked = s.remember_proxy !== false;
       $("setAutoClip").checked = s.auto_clipboard !== false;
       $("setTheme").value = s.theme || "system";
       applyTheme(s.theme || "system");
-      $("proxyInput").value = s.proxy || "";
-      $("timeoutInput").value = s.timeout || 30;
+      $("setProxyInput").value = s.proxy || "";
+      updateProxyBadge(s.proxy || "");
+      $("setTimeoutInput").value = s.timeout || 30;
       $("verifyChk").checked = s.verify !== false;
       $("keepTempChk").checked = !!s.keep_temp;
-      $("tiZipChk").checked = s.transferit_use_zip !== false;
+      $("setZipChk").checked = s.transferit_use_zip !== false;
       $("setTempDir").dataset.raw = s.temp_dir || "";
       $("setTempDir").value = s.temp_dir || "";
-      $("setTempDir").placeholder = payload.default_temp_dir || "默认（程序所在目录 / share-renew-temp）";
+      $("setTempDir").placeholder = payload.default_temp_dir || "默认临时目录";
       setMultiMode(s.gigafile_multi_mode || "matomete");
+      updateMetaBadge();
 
       if (s.mega_email && s.mega_session) {
         megaLoggedEmail = s.mega_email;

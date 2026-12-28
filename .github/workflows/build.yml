@@ -170,6 +170,8 @@ jobs:
           </plist>
           PLIST
 
+            codesign --force --deep --sign - "Share-Renew.app"
+            codesign --verify --deep --strict "Share-Renew.app"
             zip -ry "out/share-renew-gui-darwin-${ARCH}.zip" "Share-Renew.app"
           done
           ls -lh out

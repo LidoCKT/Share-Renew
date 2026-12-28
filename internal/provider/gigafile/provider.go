@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/LidoCKT/Share-Renew/internal/httpclient"
 	"github.com/LidoCKT/Share-Renew/internal/provider"
@@ -246,7 +245,7 @@ func (p *Provider) Verify(ctx context.Context, client *http.Client, outcome *pro
 			return fmt.Errorf("まとめ文件数不一致: 期望 %d，远端 %d", len(items), len(files))
 		}
 		for i, fi := range files {
-			if err := verifySingleHeader(ctx, client, pageURL, fi.ID, items[i].Size); err != nil {
+			if err := verifySingleHeader(ctx, client, pageURL, fi.ID, items[i].Name, items[i].Size); err != nil {
 				return fmt.Errorf("%s: %w", items[i].Name, err)
 			}
 			logf(fmt.Sprintf("  校验通过: %s (%s)", items[i].Name, httpclient.BytesToSizeStr(items[i].Size)))
@@ -259,7 +258,7 @@ func (p *Provider) Verify(ctx context.Context, client *http.Client, outcome *pro
 		if err != nil || len(files) == 0 {
 			return fmt.Errorf("无法解析新链接 (%s): %w", res.URL, err)
 		}
-		if err := verifySingleHeader(ctx, client, pageURL, files[0].ID, items[i].Size); err != nil {
+		if err := verifySingleHeader(ctx, client, pageURL, files[0].ID, items[i].Name, items[i].Size); err != nil {
 			return fmt.Errorf("%s: %w", items[i].Name, err)
 		}
 		logf(fmt.Sprintf("  校验通过: %s (%s)", items[i].Name, httpclient.BytesToSizeStr(items[i].Size)))
@@ -267,7 +266,7 @@ func (p *Provider) Verify(ctx context.Context, client *http.Client, outcome *pro
 	return nil
 }
 
-func verifySingleHeader(ctx context.Context, client *http.Client, pageURL, fileID string, expectedSize int64) error {
+func verifySingleHeader(ctx context.Context, client *http.Client, pageURL, fileID, expectedName string, expectedSize int64) error {
 	dlURL, err := BuildDownloadURL(pageURL, fileID, "")
 	if err != nil {
 		return err
@@ -281,14 +280,12 @@ func verifySingleHeader(ctx context.Context, client *http.Client, pageURL, fileI
 		return fmt.Errorf("校验请求失败: %w", err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("校验响应 HTTP %d", resp.StatusCode)
+	_, remoteSize, err := validateDownloadResponse(resp, expectedName)
+	if err != nil {
+		return fmt.Errorf("校验失败: %w", err)
 	}
-	var remoteSize int64
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
-		if parsed, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil {
-			remoteSize = parsed
-		}
+	if remoteSize < 0 {
+		return fmt.Errorf("响应缺少 Content-Length，无法校验大小")
 	}
 	if remoteSize != expectedSize {
 		return fmt.Errorf("大小不一致: 期望 %d 字节，远端为 %d 字节", expectedSize, remoteSize)
