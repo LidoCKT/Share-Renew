@@ -113,10 +113,6 @@ jobs:
     needs: test
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, amd64]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -137,22 +133,26 @@ jobs:
             echo "version=v1.0.0-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build macOS Wails WKWebView App bundle
+      - name: Build macOS Wails WKWebView App bundles (arm64 & amd64)
         env:
           CGO_ENABLED: "1"
           GOOS: darwin
-          GOARCH: ${{ matrix.arch }}
           MACOSX_DEPLOYMENT_TARGET: "11.0"
           CGO_CFLAGS: "-mmacosx-version-min=11.0"
           CGO_LDFLAGS: "-mmacosx-version-min=11.0 -framework UniformTypeIdentifiers"
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          mkdir -p out "Share-Renew.app/Contents/MacOS" "Share-Renew.app/Contents/Resources"
-          go build -trimpath -tags "desktop,production" \
-            -ldflags "-s -w -X main.version=${VERSION}" \
-            -o "Share-Renew.app/Contents/MacOS/Share-Renew" ./cmd/share-renew-gui
+          mkdir -p out
+          for ARCH in arm64 amd64; do
+            echo "=== Building darwin/${ARCH} ==="
+            rm -rf Share-Renew.app
+            mkdir -p "Share-Renew.app/Contents/MacOS" "Share-Renew.app/Contents/Resources"
+            GOARCH="${ARCH}" go build -trimpath -tags "desktop,production" \
+              -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "Share-Renew.app/Contents/MacOS/Share-Renew" ./cmd/share-renew-gui
+            file "Share-Renew.app/Contents/MacOS/Share-Renew"
 
-          cat > "Share-Renew.app/Contents/Info.plist" <<PLIST
+            cat > "Share-Renew.app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -170,13 +170,14 @@ jobs:
           </plist>
           PLIST
 
-          zip -ry "out/share-renew-gui-darwin-${{ matrix.arch }}.zip" "Share-Renew.app"
+            zip -ry "out/share-renew-gui-darwin-${ARCH}.zip" "Share-Renew.app"
+          done
           ls -lh out
 
-      - name: Upload macOS GUI artifact
+      - name: Upload macOS GUI artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: binaries-macos-gui-${{ matrix.arch }}
+          name: binaries-macos-gui
           path: out/*
 
   package-and-release:
