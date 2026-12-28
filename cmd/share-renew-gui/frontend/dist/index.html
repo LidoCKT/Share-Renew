@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Share-Renew</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <div class="window-card">
+      <!-- Header -->
+      <header class="header">
+        <div class="brand">
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <div class="title-row">
+              <h1>Share-Renew</h1>
+              <span id="versionBadge" class="version-pill">v1.0.0</span>
+              <span id="platformBadge" class="platform-pill hidden">GigaFile</span>
+            </div>
+            <p class="subtitle">GigaFile &amp; Transfer.it 统一链接续期工具</p>
+          </div>
+        </div>
+
+        <button id="refreshBadge" class="status-pill" title="刷新 GigaFile 官网当前支持的有效期">
+          <span id="lifeDot" class="dot"></span>
+          <span id="lifePillLabel">获取中...</span>
+        </button>
+      </header>
+
+      <!-- Tabs -->
+      <nav class="tabs" role="tablist">
+        <button class="tab-btn active" data-tab="renew" role="tab">续期任务</button>
+        <button class="tab-btn" data-tab="history" role="tab">
+          历史记录 <span id="historyCount" class="count-pill">0</span>
+        </button>
+        <button class="tab-btn" data-tab="account" role="tab">MEGA 账号</button>
+        <button class="tab-btn" data-tab="settings" role="tab">默认设置</button>
+      </nav>
+
+      <!-- TAB 1: Renew -->
+      <main id="tab-renew" class="tab-panel">
+        <!-- Clipboard Banner -->
+        <div id="clipBanner" class="clip-banner hidden">
+          <div class="clip-info">
+            <span class="clip-dot">●</span>
+            <span class="clip-label">检测到剪贴板链接：</span>
+            <span id="clipUrlText" class="clip-url mono"></span>
+          </div>
+          <div class="clip-actions">
+            <button id="fillClipBtn" class="btn-xs primary">填入</button>
+            <button id="dismissClipBtn" class="btn-xs ghost">忽略</button>
+          </div>
+        </div>
+
+        <!-- URL Input -->
+        <section class="field">
+          <label for="urlInput" class="label">原下载链接（自动识别 gigafile.nu/.jp 或 transfer.it）</label>
+          <div class="input-row">
+            <input id="urlInput" type="text" class="input mono"
+              placeholder="粘贴 gigafile.nu / gigafile.jp 或 transfer.it/t/... 链接..." autocomplete="off" spellcheck="false" />
+            <button id="peekBtn" class="btn secondary hidden">解析</button>
+            <button id="pasteBtn" class="btn secondary">粘贴</button>
+          </div>
+        </section>
+
+        <!-- Transfer.it Peek Preview Banner -->
+        <div id="peekCard" class="peek-card hidden">
+          <div class="peek-title-row">
+            <span id="peekTitle" class="peek-title"></span>
+            <span id="peekMeta" class="peek-meta"></span>
+          </div>
+          <div id="peekMessage" class="peek-message hidden"></div>
+        </div>
+
+        <!-- Retention / Expiry Pills -->
+        <section class="field">
+          <div class="label-row">
+            <span id="lifeSectionLabel" class="label">新链接保存期限</span>
+            <span id="lifeSectionHint" class="hint">默认选中官网当前最大值</span>
+          </div>
+          <div id="lifePills" class="life-grid"></div>
+        </section>
+
+        <!-- Password & Platform-Specific Toggle -->
+        <section class="grid-2">
+          <div class="field">
+            <label for="keyInput" class="label">原链接下载密码（可选）</label>
+            <input id="keyInput" type="text" class="input" placeholder="未设置密码请留空" autocomplete="off" />
+          </div>
+
+          <div id="gfMultiWrap" class="field">
+            <span class="label">多文件输出方式</span>
+            <div class="segmented" role="group">
+              <button type="button" class="seg-btn active" data-multi="matomete">打包单链接</button>
+              <button type="button" class="seg-btn" data-multi="separate">各自独立</button>
+            </div>
+          </div>
+
+          <div id="tiIdentityWrap" class="field hidden">
+            <span class="label">Transfer.it 上传身份</span>
+            <div class="segmented" role="group">
+              <button type="button" class="seg-btn-id active" data-identity="guest">匿名访客</button>
+              <button type="button" class="seg-btn-id" data-identity="account">MEGA 账号</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Transfer.it Extra Metadata Options -->
+        <section id="tiExtraWrap" class="subcard hidden">
+          <div class="grid-2">
+            <div class="field compact">
+              <label for="tiTitleInput" class="label-sm">新标题（留空保留原标题）</label>
+              <input id="tiTitleInput" type="text" class="input sm" placeholder="保留原标题" autocomplete="off" />
+            </div>
+            <div class="field compact">
+              <label for="tiNewPassInput" class="label-sm">新密码（不继承旧密码）</label>
+              <input id="tiNewPassInput" type="text" class="input sm" placeholder="留空表示无密码" autocomplete="off" />
+            </div>
+          </div>
+          <div class="field compact">
+            <label for="tiMsgInput" class="label-sm">新留言（留空保留原留言）</label>
+            <input id="tiMsgInput" type="text" class="input sm" placeholder="保留原留言" autocomplete="off" />
+          </div>
+          <label class="check">
+            <input id="tiZipChk" type="checkbox" checked />
+            <span>优先使用服务端预打包 ZIP Range 快速下载（多文件加速，失败自动回退）</span>
+          </label>
+        </section>
+
+        <!-- Proxy & Common Options Card -->
+        <section class="subcard">
+          <div class="proxy-grid">
+            <div class="field compact">
+              <label for="proxyInput" class="label-sm">代理地址（可选，支持 socks5h / socks5 / socks4 / http / https）</label>
+              <input id="proxyInput" type="text" class="input sm mono"
+                placeholder="socks5h://127.0.0.1:1080（省略协议头默认 socks5h://）" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field compact">
+              <label for="timeoutInput" class="label-sm">超时（秒）</label>
+              <input id="timeoutInput" type="number" min="5" max="600" value="30" class="input sm tabular" />
+            </div>
+          </div>
+          <div class="checks-row">
+            <label class="check">
+              <input id="verifyChk" type="checkbox" checked />
+              <span>上传后校验完整性</span>
+            </label>
+            <label class="check">
+              <input id="keepTempChk" type="checkbox" />
+              <span>完成后保留临时文件</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Actions -->
+        <section class="actions">
+          <button id="startBtn" class="btn primary lg">开始续期</button>
+          <button id="cancelBtn" class="btn danger hidden">取消任务</button>
+          <span class="hint hide-sm">保留原文件名 · 断点复用缓存</span>
+        </section>
+
+        <!-- Progress Panel -->
+        <section id="progressPanel" class="subcard hidden">
+          <div class="prog-header">
+            <div class="prog-title">
+              <span id="progDot" class="dot primary"></span>
+              <span id="progLabel" class="prog-label">准备中...</span>
+            </div>
+            <span id="progMeta" class="prog-meta mono tabular">0%</span>
+          </div>
+          <div class="prog-track">
+            <div id="progBar" class="prog-fill"></div>
+          </div>
+          <div id="fileList" class="file-grid"></div>
+        </section>
+
+        <!-- Error Panel -->
+        <section id="errorPanel" class="error-card hidden">
+          <span id="errorText"></span>
+        </section>
+
+        <!-- Result Panel -->
+        <section id="resultPanel" class="result-card hidden">
+          <div class="result-header">
+            <div class="result-title">
+              <span>✓ 续期完成</span>
+              <span id="resultMeta" class="result-meta"></span>
+            </div>
+            <button id="copyAllBtn" class="btn-xs primary">复制新链接</button>
+          </div>
+          <div id="resultItems" class="result-items"></div>
+        </section>
+
+        <!-- Collapsible Log Drawer -->
+        <section class="log-section">
+          <button id="logToggle" type="button" class="log-toggle">
+            <span id="logArrow">▸</span>
+            <span>查看详细日志</span>
+          </button>
+          <pre id="logBox" class="log-box hidden mono"></pre>
+        </section>
+      </main>
+
+      <!-- TAB 2: History -->
+      <main id="tab-history" class="tab-panel hidden">
+        <div class="history-toolbar">
+          <div class="filter-pills">
+            <button type="button" class="filter-pill active" data-filter="all">全部</button>
+            <button type="button" class="filter-pill" data-filter="gigafile">GigaFile</button>
+            <button type="button" class="filter-pill" data-filter="transferit">Transfer.it</button>
+          </div>
+          <input id="historySearch" type="text" class="input sm" placeholder="搜索文件名、标题或链接..." />
+          <button id="clearHistoryBtn" class="btn secondary sm">清空</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+      </main>
+
+      <!-- TAB 3: MEGA Account -->
+      <main id="tab-account" class="tab-panel hidden">
+        <div id="megaStatusCard" class="subcard hidden">
+          <div class="result-header">
+            <div>
+              <div class="section-title">已登录 MEGA 账号</div>
+              <div id="megaEmailDisplay" class="hint mono" style="margin-top:2px;"></div>
+            </div>
+            <button id="megaLogoutBtn" class="btn danger sm">退出登录</button>
+          </div>
+          <div id="megaSaveTip" class="hint"></div>
+        </div>
+
+        <div id="megaLoginCard" class="subcard settings-card">
+          <div class="section-title">登录 MEGA 账号（用于 Transfer.it 长有效期上传）</div>
+          <div class="grid-2">
+            <div class="field compact">
+              <label for="megaEmailInput" class="label-sm">邮箱</label>
+              <input id="megaEmailInput" type="email" class="input sm" placeholder="me@example.com" autocomplete="off" />
+            </div>
+            <div class="field compact">
+              <label for="megaPassInput" class="label-sm">密码</label>
+              <input id="megaPassInput" type="password" class="input sm" placeholder="MEGA 密码" autocomplete="off" />
+            </div>
+          </div>
+          <div id="megaMfaWrap" class="field compact hidden">
+            <label for="megaMfaInput" class="label-sm">二步验证（MFA）验证码</label>
+            <input id="megaMfaInput" type="text" class="input sm mono" placeholder="6 位动态验证码" autocomplete="off" />
+          </div>
+          <label class="check">
+            <input id="megaSavePassChk" type="checkbox" />
+            <span>明文保存密码到本机 config.json（风险提示：默认仅保存会话 token）</span>
+          </label>
+          <div class="actions">
+            <button id="megaLoginBtn" class="btn primary sm">登录</button>
+            <span id="megaLoginMsg" class="hint"></span>
+          </div>
+        </div>
+      </main>
+
+      <!-- TAB 4: Settings -->
+      <main id="tab-settings" class="tab-panel hidden">
+        <div class="subcard settings-card">
+          <div class="section-title">偏好与外观</div>
+          <label class="setting-row">
+            <span>记住上次使用的代理地址</span>
+            <input id="setRememberProxy" type="checkbox" checked />
+          </label>
+          <label class="setting-row">
+            <span>启动时自动检测剪贴板中的 gigafile / transfer.it 链接</span>
+            <input id="setAutoClip" type="checkbox" checked />
+          </label>
+          <div class="setting-row">
+            <span>外观主题</span>
+            <select id="setTheme" class="select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="subcard settings-card">
+          <div class="section-title">临时下载目录</div>
+          <p class="hint">续期时会先把文件下载至此目录，完成后默认自动清理（失败时保留以便复用）。</p>
+          <div class="input-row">
+            <input id="setTempDir" type="text" class="input sm mono" readonly placeholder="默认（程序所在目录 / share-renew-temp）" />
+            <button id="pickTempBtn" class="btn secondary sm">浏览...</button>
+            <button id="resetTempBtn" class="btn secondary sm">重置</button>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="saveSettingsBtn" class="btn primary sm">保存设置</button>
+          <span id="settingsSavedTip" class="hint success hidden">已保存 ✓</span>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Build outputs (anchored to repo root so cmd/share-renew-gui/frontend/dist stays tracked)
+/dist/
+/out/
+*.exe
+*.tar.gz
+*.zip
+*.app/
+SHA256SUMS.txt
+/share-renew
+/share-renew-gui
+
+# Runtime temp directories
+share-renew-temp/
+gfile-renew-temp/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

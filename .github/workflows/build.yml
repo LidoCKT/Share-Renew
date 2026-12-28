@@ -1,0 +1,208 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish GitHub Release (keep false during testing)"
+        required: false
+        default: false
+        type: boolean
+      version:
+        description: "Version string injected into binaries"
+        required: false
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run unit tests (with race detector)
+        run: go test -v -race ./...
+
+      - name: Vet Linux and Windows targets
+        run: |
+          go vet ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet -tags "desktop,production" ./...
+
+  build-linux-win-darwin-cli:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=v1.0.0-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Windows (bare .exe) + Linux & macOS CLI (.tar.gz)
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p out dist/linux-x64 dist/linux-arm64 dist/darwin-amd64 dist/darwin-arm64
+
+          # Windows x64 — bare executables (no zip wrapper)
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o out/share-renew-win-x64.exe ./cmd/share-renew
+          GOOS=windows GOARCH=amd64 go build -trimpath -tags "desktop,production" \
+            -ldflags "-s -w -H=windowsgui -X main.version=${VERSION}" \
+            -o out/share-renew-gui-win-x64.exe ./cmd/share-renew-gui
+
+          # Linux x64 / arm64 CLI (.tar.gz preserves +x)
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/linux-x64/share-renew ./cmd/share-renew
+          cp README.md dist/linux-x64/
+          tar -C dist/linux-x64 -czf out/share-renew-linux-x64.tar.gz share-renew README.md
+
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/linux-arm64/share-renew ./cmd/share-renew
+          cp README.md dist/linux-arm64/
+          tar -C dist/linux-arm64 -czf out/share-renew-linux-arm64.tar.gz share-renew README.md
+
+          # macOS amd64 / arm64 CLI (.tar.gz preserves +x)
+          GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/darwin-amd64/share-renew ./cmd/share-renew
+          cp README.md dist/darwin-amd64/
+          tar -C dist/darwin-amd64 -czf out/share-renew-darwin-amd64.tar.gz share-renew README.md
+
+          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o dist/darwin-arm64/share-renew ./cmd/share-renew
+          cp README.md dist/darwin-arm64/
+          tar -C dist/darwin-arm64 -czf out/share-renew-darwin-arm64.tar.gz share-renew README.md
+
+          ls -lh out
+
+      - name: Upload Linux/Win/macOS-CLI artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-main
+          path: out/*
+
+  build-macos-gui:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=v1.0.0-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build macOS Wails WKWebView App bundle
+        env:
+          CGO_ENABLED: "1"
+          GOOS: darwin
+          GOARCH: ${{ matrix.arch }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          mkdir -p out "Share-Renew.app/Contents/MacOS" "Share-Renew.app/Contents/Resources"
+          go build -trimpath -tags "desktop,production" \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "Share-Renew.app/Contents/MacOS/Share-Renew" ./cmd/share-renew-gui
+
+          cat > "Share-Renew.app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>Share-Renew</string>
+            <key>CFBundleIdentifier</key><string>com.lidockt.share-renew</string>
+            <key>CFBundleName</key><string>Share-Renew</string>
+            <key>CFBundleDisplayName</key><string>Share-Renew</string>
+            <key>CFBundleVersion</key><string>${VERSION#v}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION#v}</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+          </dict>
+          </plist>
+          PLIST
+
+          zip -ry "out/share-renew-gui-darwin-${{ matrix.arch }}.zip" "Share-Renew.app"
+          ls -lh out
+
+      - name: Upload macOS GUI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-macos-gui-${{ matrix.arch }}
+          path: out/*
+
+  package-and-release:
+    needs: [build-linux-win-darwin-cli, build-macos-gui]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: all
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd all
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload combined Share-Renew artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: share-renew-all-platforms
+          path: all/*
+
+      - name: Create GitHub Release (only on tag push or explicit create_release=true)
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+          files: all/*
+          generate_release_notes: true
