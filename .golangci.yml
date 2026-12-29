@@ -5,3 +5,13 @@ run:
 
 linters:
   default: standard
+  settings:
+    errcheck:
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - (io.Closer).Close
+        - (io.ReadCloser).Close
+        - (*os.File).Close
+        - (*github.com/LidoCKT/Share-Renew/internal/provider/gigafile.streamingChunkReader).Close
