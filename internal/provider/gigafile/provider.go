@@ -166,14 +166,22 @@ func (p *Provider) Upload(ctx context.Context, client *http.Client, items []prov
 		if opts.OnFileState != nil {
 			opts.OnFileState(idx, it.Name, "uploading", "上传中")
 		}
+		workers := opts.Workers
+		if workers < 1 {
+			workers = UploadWorkers
+		}
+		chunkSize := opts.ChunkSize
+		if chunkSize < 1 {
+			chunkSize = UploadChunkSize
+		}
 		u := &uploader{
 			filePath:   it.LocalPath,
 			uploadName: it.Name,
 			client:     client,
 			lifetime:   lifetime,
 			server:     server,
-			workers:    UploadWorkers,
-			chunkSize:  UploadChunkSize,
+			workers:    workers,
+			chunkSize:  chunkSize,
 			logf:       logf,
 			onProgress: opts.OnProgress,
 		}

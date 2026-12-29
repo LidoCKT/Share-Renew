@@ -55,3 +55,53 @@ func TestNamesSafetyAndDedupe(t *testing.T) {
 		t.Fatalf("unexpected dedupe: (%q,%v) (%q,%v)", n1, r1, n2, r2)
 	}
 }
+
+func TestParseSizeBytes(t *testing.T) {
+	const (
+		KiB = 1024
+		MiB = 1024 * 1024
+		GiB = 1024 * 1024 * 1024
+	)
+	cases := []struct {
+		in      string
+		want    int64
+		wantErr bool
+	}{
+		{"20", 20 * MiB, false},
+		{"  20  ", 20 * MiB, false},
+		{"10B", 10, false},
+		{"10 b", 10, false},
+		{"4k", 4 * KiB, false},
+		{"4KB", 4 * KiB, false},
+		{"4KiB", 4 * KiB, false},
+		{"10m", 10 * MiB, false},
+		{"10mb", 10 * MiB, false},
+		{"10MiB", 10 * MiB, false},
+		{"2g", 2 * GiB, false},
+		{"2GB", 2 * GiB, false},
+		{"2gib", 2 * GiB, false},
+		{"", 0, true},
+		{"   ", 0, true},
+		{"0", 0, true},
+		{"0MB", 0, true},
+		{"-10MB", 0, true},
+		{"+10MB", 0, true},
+		{"1.5MB", 0, true},
+		{"10TB", 0, true},
+		{"abc", 0, true},
+		{"MB", 0, true},
+		{"9999999999999GB", 0, true},
+	}
+	for _, tc := range cases {
+		got, err := ParseSizeBytes(tc.in)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("ParseSizeBytes(%q) = %d, expected error", tc.in, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("ParseSizeBytes(%q) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
+	}
+}

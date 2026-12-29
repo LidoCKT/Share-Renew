@@ -19,9 +19,9 @@ import (
 var (
 	reDownloadOnclick = regexp.MustCompile(`download\(\d+,\s*'(.+?)'`)
 	reMatometeSize    = regexp.MustCompile(`（(.+?)）`)
-	reCDUTF8          = regexp.MustCompile(`(?i)filename\*=UTF-8''([^;]+)`)
-	reCDQuoted        = regexp.MustCompile(`(?i)filename="([^"]+)"`)
-	reCDUnquoted      = regexp.MustCompile(`(?i)filename=([^\s;]+)`)
+	reCDUTF8          = regexp.MustCompile(`(?i)(?:^|;)\s*filename\*=UTF-8''([^;]+)`)
+	reCDQuoted        = regexp.MustCompile(`(?i)(?:^|;)\s*filename="([^"]+)"`)
+	reCDUnquoted      = regexp.MustCompile(`(?i)(?:^|;)\s*filename=([^\s;"]+)`)
 )
 
 func BuildDownloadURL(pageURL, fileID, key string) (string, error) {

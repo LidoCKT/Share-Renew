@@ -67,20 +67,22 @@ type LoginResponse struct {
 }
 
 type RenewRequest struct {
-	URL         string `json:"url"`
-	Password    string `json:"password"`
-	Lifetime    int    `json:"lifetime"` // days (0 = transfer.it server default)
-	MultiMode   string `json:"multi_mode"`
-	Proxy       string `json:"proxy"`
-	Timeout     int    `json:"timeout"`
-	Verify      bool   `json:"verify"`
-	KeepTemp    bool   `json:"keep_temp"`
-	TempDir     string `json:"temp_dir"`
-	UseZipFast  bool   `json:"use_zip_fast"`
-	Title       string `json:"title"`
-	Message     string `json:"message"`
-	NewPassword string `json:"new_password"`
-	UseAccount  bool   `json:"use_account"`
+	URL             string `json:"url"`
+	Password        string `json:"password"`
+	Lifetime        int    `json:"lifetime"` // days (0 = transfer.it server default)
+	MultiMode       string `json:"multi_mode"`
+	Proxy           string `json:"proxy"`
+	Timeout         int    `json:"timeout"`
+	Verify          bool   `json:"verify"`
+	KeepTemp        bool   `json:"keep_temp"`
+	TempDir         string `json:"temp_dir"`
+	UseZipFast      bool   `json:"use_zip_fast"`
+	Title           string `json:"title"`
+	Message         string `json:"message"`
+	NewPassword     string `json:"new_password"`
+	UseAccount      bool   `json:"use_account"`
+	GigafileChunkMB int    `json:"gigafile_chunk_mb"`
+	GigafileWorkers int    `json:"gigafile_workers"`
 }
 
 type App struct {
@@ -392,6 +394,19 @@ func (a *App) StartRenew(req RenewRequest) error {
 		return fmt.Errorf("初始化网络客户端失败: %w", err)
 	}
 
+	chunkMB := req.GigafileChunkMB
+	if chunkMB <= 0 {
+		chunkMB = 10
+	} else if chunkMB > 512 {
+		chunkMB = 512
+	}
+	workers := req.GigafileWorkers
+	if workers <= 0 {
+		workers = 4
+	} else if workers > 16 {
+		workers = 16
+	}
+
 	s := store.LoadSettings()
 	s.RememberProxy = true
 	s.Proxy = strings.TrimSpace(req.Proxy)
@@ -400,6 +415,8 @@ func (a *App) StartRenew(req RenewRequest) error {
 	s.KeepTemp = req.KeepTemp
 	s.TempDir = strings.TrimSpace(req.TempDir)
 	s.TransferitUseZip = req.UseZipFast
+	s.GigafileChunkMB = chunkMB
+	s.GigafileWorkers = workers
 	if req.MultiMode == "separate" || req.MultiMode == "matomete" {
 		s.GigafileMultiMode = req.MultiMode
 	}
@@ -442,8 +459,10 @@ func (a *App) StartRenew(req RenewRequest) error {
 			}
 			uploadOpts.Server = cfg.Server
 			uploadOpts.Lifetime = chosen
-			a.emitLog(fmt.Sprintf("官网配置: server=%s, 支持=%s 天, 本次=%d 天",
-				cfg.Server, httpclient.FormatInts(cfg.Lifetimes, "/"), chosen))
+			uploadOpts.ChunkSize = int64(chunkMB) * 1024 * 1024
+			uploadOpts.Workers = workers
+			a.emitLog(fmt.Sprintf("官网配置: server=%s, 支持=%s 天, 本次=%d 天, 分块=%d MiB, 并发=%d",
+				cfg.Server, httpclient.FormatInts(cfg.Lifetimes, "/"), chosen, chunkMB, workers))
 		} else {
 			if req.UseAccount {
 				cur := store.LoadSettings()
@@ -503,6 +522,7 @@ func (a *App) StartRenew(req RenewRequest) error {
 		a.emitLog(fmt.Sprintf("解析成功: 找到 %d 个文件", len(src.Files)))
 
 		var (
+			progMu    sync.Mutex
 			lastKey   string
 			lastBytes int64
 			lastAt    time.Time
@@ -512,7 +532,10 @@ func (a *App) StartRenew(req RenewRequest) error {
 			now := time.Now()
 			key := phase + "|" + label
 			done := total > 0 && cur >= total
+
+			progMu.Lock()
 			if key == lastKey && !done && now.Sub(lastAt) < 120*time.Millisecond {
+				progMu.Unlock()
 				return
 			}
 			if key == lastKey && !lastAt.IsZero() {
@@ -527,6 +550,8 @@ func (a *App) StartRenew(req RenewRequest) error {
 			lastKey = key
 			lastBytes = cur
 			lastAt = now
+			spd := speedText
+			progMu.Unlock()
 
 			pct := 0.0
 			if total > 0 {
@@ -542,7 +567,7 @@ func (a *App) StartRenew(req RenewRequest) error {
 			a.emit("renew:status", map[string]any{
 				"label":   fmt.Sprintf("%s: %s", prefix, label),
 				"percent": pct,
-				"speed":   speedText,
+				"speed":   spd,
 				"current": httpclient.BytesToSizeStr(cur),
 				"total":   httpclient.BytesToSizeStr(total),
 			})

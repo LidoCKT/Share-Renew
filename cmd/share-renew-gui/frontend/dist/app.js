@@ -444,6 +444,11 @@
       $("metaArrow").classList.toggle("open", !hidden);
       scheduleFitWindow(true);
     };
+    $("advTransferToggle").onclick = () => {
+      const hidden = $("advTransferBody").classList.toggle("hidden");
+      $("advTransferArrow").classList.toggle("open", !hidden);
+      scheduleFitWindow(true);
+    };
     ["tiTitleInput", "tiNewPassInput", "tiMsgInput"].forEach((id) => {
       $(id).addEventListener("input", updateMetaBadge);
     });
@@ -532,6 +537,8 @@
         message: ($("tiMsgInput").value || "").trim(),
         new_password: $("tiNewPassInput").value || "",
         use_account: tiIdentity === "account",
+        gigafile_chunk_mb: parseInt($("setChunkMB").value, 10) || 10,
+        gigafile_workers: parseInt($("setWorkers").value, 10) || 4,
       };
 
       setRunning(true);
@@ -643,6 +650,8 @@
         keep_temp: $("keepTempChk").checked,
         temp_dir: $("setTempDir").dataset.raw || "",
         gigafile_multi_mode: multiMode,
+        gigafile_chunk_mb: parseInt($("setChunkMB").value, 10) || 10,
+        gigafile_workers: parseInt($("setWorkers").value, 10) || 4,
         transferit_use_zip: $("setZipChk").checked,
       };
       try {
@@ -798,6 +807,22 @@
       $("setTempDir").value = s.temp_dir || "";
       $("setTempDir").placeholder = payload.default_temp_dir || "默认临时目录";
       setMultiMode(s.gigafile_multi_mode || "matomete");
+      const setSelectWithCustom = (el, value, label) => {
+        const val = String(value);
+        if (!Array.from(el.options).some((opt) => opt.value === val)) {
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = label;
+          el.appendChild(opt);
+        }
+        el.value = val;
+      };
+      const rawChunk = parseInt(s.gigafile_chunk_mb, 10);
+      const chunkMB = rawChunk > 0 ? Math.min(512, Math.max(1, rawChunk)) : 10;
+      setSelectWithCustom($("setChunkMB"), chunkMB, `${chunkMB} MB`);
+      const rawWorkers = parseInt(s.gigafile_workers, 10);
+      const workers = rawWorkers > 0 ? Math.min(16, Math.max(1, rawWorkers)) : 4;
+      setSelectWithCustom($("setWorkers"), workers, String(workers));
       updateMetaBadge();
 
       if (s.mega_email && s.mega_session) {

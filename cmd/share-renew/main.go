@@ -61,27 +61,29 @@ func run(rawArgs []string) int {
 
 	fs := flag.NewFlagSet("share-renew", flag.ContinueOnError)
 	var (
-		key            string
-		proxyRaw       string
-		timeoutSec     int
-		tempDir        string
-		noVerify       bool
-		noProgress     bool
-		keepTemp       bool
-		showVer        bool
-		lifetime       int
-		multiMode      string
-		tiTitle        string
-		tiMessage      string
-		tiNewPass      string
-		tiExpire       int
-		tiExpireSet    bool
-		tiNoZip        bool
-		useAccount     bool
-		accEmail       string
-		accPass        string
-		accMFA         string
-		saveAccPass    bool
+		key          string
+		proxyRaw     string
+		timeoutSec   int
+		tempDir      string
+		noVerify     bool
+		noProgress   bool
+		keepTemp     bool
+		showVer      bool
+		lifetime     int
+		multiMode    string
+		chunkSizeRaw string
+		workers      int
+		tiTitle      string
+		tiMessage    string
+		tiNewPass    string
+		tiExpire     int
+		tiExpireSet  bool
+		tiNoZip      bool
+		useAccount   bool
+		accEmail     string
+		accPass      string
+		accMFA       string
+		saveAccPass  bool
 	)
 
 	fs.StringVar(&key, "k", "", "下载密码")
@@ -97,6 +99,8 @@ func run(rawArgs []string) int {
 	// GigaFile options
 	fs.IntVar(&lifetime, "lifetime", 0, "GigaFile 保存期限天数")
 	fs.StringVar(&multiMode, "multi", "", "GigaFile 多文件输出: matomete | separate")
+	fs.StringVar(&chunkSizeRaw, "chunk-size", "", "GigaFile 上传分块大小（默认 10MB，如 20MB/50MiB 或 20）")
+	fs.IntVar(&workers, "workers", 0, "GigaFile 上传并发数（默认 4，范围 1-16）")
 
 	// Transfer.it options
 	fs.StringVar(&tiTitle, "title", "", "Transfer.it 新标题（默认保留原标题）")
@@ -136,6 +140,8 @@ func run(rawArgs []string) int {
 		fmt.Fprintln(out, "\nGigaFile 选项:")
 		fmt.Fprintf(out, "  --lifetime int           %s\n", gfNote)
 		fmt.Fprintln(out, "  --multi string           多文件输出方式: matomete=打包单链接, separate=各自独立")
+		fmt.Fprintln(out, "  --chunk-size string      上传分块大小（默认 10MB，范围 1MiB-512MiB，如 20MB/100MiB 或 20）")
+		fmt.Fprintln(out, "  --workers int            上传并发数（默认 4，范围 1-16）")
 		fmt.Fprintln(out, "\nTransfer.it 选项:")
 		fmt.Fprintln(out, "  --title string           覆盖新链接标题（默认保留原标题）")
 		fmt.Fprintln(out, "  --message string         覆盖新链接留言（默认保留原留言）")
@@ -156,6 +162,7 @@ func run(rawArgs []string) int {
 	valueFlags := map[string]bool{
 		"-k": true, "--key": true, "--proxy": true, "--timeout": true,
 		"--temp-dir": true, "--lifetime": true, "--multi": true,
+		"--chunk-size": true, "--workers": true,
 		"--title": true, "--message": true, "--new-password": true,
 		"--expire": true, "--account-email": true, "--account-password": true,
 		"--account-mfa": true,
@@ -190,7 +197,28 @@ func run(rawArgs []string) int {
 		return 1
 	}
 	if timeoutSec <= 0 {
-		fmt.Fprintln(os.Stderr, "ERROR: --timeout 必须是正整数")
+		fmt.Fprintln(os.Stderr, "ERROR: --timeout 必须是正整数（大于 0）")
+		return 1
+	}
+	const (
+		minChunkSize int64 = 1 * 1024 * 1024
+		maxChunkSize int64 = 512 * 1024 * 1024
+	)
+	var chunkSizeBytes int64
+	if strings.TrimSpace(chunkSizeRaw) != "" {
+		sz, err := httpclient.ParseSizeBytes(chunkSizeRaw)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR: 无效的 --chunk-size %q: %v\n", chunkSizeRaw, err)
+			return 1
+		}
+		if sz < minChunkSize || sz > maxChunkSize {
+			fmt.Fprintf(os.Stderr, "ERROR: --chunk-size 必须在 1 MiB 到 512 MiB 之间（当前: %s）\n", httpclient.BytesToSizeStr(sz))
+			return 1
+		}
+		chunkSizeBytes = sz
+	}
+	if workers < 0 || workers > 16 {
+		fmt.Fprintf(os.Stderr, "ERROR: --workers 必须在 0 到 16 之间（当前: %d；0 表示默认 4）\n", workers)
 		return 1
 	}
 	proxyURL, err := httpclient.NormalizeProxyURL(proxyRaw)
@@ -217,6 +245,8 @@ func run(rawArgs []string) int {
 	settings := store.LoadSettings()
 	uploadOpts := provider.UploadOptions{
 		NewPassword: tiNewPass,
+		ChunkSize:   chunkSizeBytes,
+		Workers:     workers,
 	}
 
 	if p.Name() == gigafile.PlatformName {

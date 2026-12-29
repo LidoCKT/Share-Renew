@@ -85,6 +85,8 @@ type UploadOptions struct {
 	MegaEmail   string
 	MegaSession string
 	MegaMaster  []byte
+	ChunkSize   int64 // bytes; 0 = platform default
+	Workers     int   // 0 = platform default
 	Log         func(string)
 	OnProgress  ProgressFunc
 	OnFileState FileStateFunc

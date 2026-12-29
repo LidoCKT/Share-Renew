@@ -19,35 +19,39 @@ func validateDownloadResponse(resp *http.Response, fallbackName string) (string,
 		return "", -1, fmt.Errorf("返回 HTTP %d", resp.StatusCode)
 	}
 	cd := resp.Header.Get("Content-Disposition")
-	realName := ParseContentDispositionFilename(cd)
-	if realName == "" {
-		realName = fallbackName
-	}
-
 	dispType := ""
 	if cd != "" {
 		if dt, _, err := mime.ParseMediaType(cd); err == nil {
 			dispType = strings.ToLower(dt)
+		} else {
+			dispType = strings.ToLower(strings.TrimSpace(strings.SplitN(cd, ";", 2)[0]))
 		}
 	}
 	mediaType := ""
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		if mt, _, err := mime.ParseMediaType(ct); err == nil {
 			mediaType = strings.ToLower(mt)
+		} else {
+			mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
 		}
 	}
-	if (mediaType == "text/html" || mediaType == "application/xhtml+xml") && dispType != "attachment" {
-		return "", -1, fmt.Errorf("疑似返回了错误网页 (%s)，可能密码错误、链接已过期或触发限流", mediaType)
+	if dispType != "attachment" && (strings.HasPrefix(mediaType, "text/") || mediaType == "application/json") {
+		return "", -1, fmt.Errorf("疑似返回了错误网页或异常响应 (%s)，可能密码错误、链接已过期或触发限流", mediaType)
 	}
 
 	var expectedSize int64 = -1
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
+	if cl := strings.TrimSpace(resp.Header.Get("Content-Length")); cl != "" {
 		if parsed, parseErr := strconv.ParseInt(cl, 10, 64); parseErr == nil && parsed >= 0 {
 			expectedSize = parsed
 		}
 	}
-	if expectedSize < 0 && cd == "" {
-		return "", -1, fmt.Errorf("响应缺少 Content-Length 与 Content-Disposition，疑似异常响应")
+
+	realName := ParseContentDispositionFilename(cd)
+	if realName == "" {
+		if expectedSize < 0 && cd == "" {
+			return "", -1, fmt.Errorf("响应缺少 Content-Length 与 Content-Disposition，疑似异常响应")
+		}
+		return "", -1, fmt.Errorf("响应缺少有效的 Content-Disposition 文件名，疑似异常响应")
 	}
 	return realName, expectedSize, nil
 }

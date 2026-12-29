@@ -1,6 +1,7 @@
 package gigafile
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -9,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -24,6 +24,11 @@ import (
 
 	"github.com/LidoCKT/Share-Renew/internal/httpclient"
 	"github.com/LidoCKT/Share-Renew/internal/provider"
+)
+
+const (
+	chunkStreamBufSize = 1024 * 1024
+	progressTickSize   = 128 * 1024
 )
 
 type uploadResult struct {
@@ -70,30 +75,26 @@ func (u *uploader) markFailed(err error) {
 	u.mu.Unlock()
 }
 
-func (u *uploader) isFailed() bool {
+func (u *uploader) getFailedErr() (bool, error) {
 	u.mu.Lock()
-	f := u.failed
+	f, err := u.failed, u.firstErr
 	u.mu.Unlock()
+	return f, err
+}
+
+func (u *uploader) isFailed() bool {
+	f, _ := u.getFailedErr()
 	return f
 }
 
-func (u *uploader) buildChunkBody(chunkNo, totalChunks int) ([]byte, string, error) {
-	f, err := os.Open(u.filePath)
-	if err != nil {
-		return nil, "", err
-	}
-	defer f.Close()
-	start := int64(chunkNo) * u.chunkSize
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, "", err
-	}
-	length := u.chunkSize
-	if rem := u.totalSize - start; rem < length {
-		length = rem
-	}
-
+func (u *uploader) buildChunkEnvelope(chunkNo, totalChunks int, boundary string) (preamble, epilogue []byte, contentType string, err error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
+	if boundary != "" {
+		if err := w.SetBoundary(boundary); err != nil {
+			return nil, nil, "", err
+		}
+	}
 	for _, kv := range [][2]string{
 		{"id", u.token},
 		{"name", u.uploadName},
@@ -102,115 +103,334 @@ func (u *uploader) buildChunkBody(chunkNo, totalChunks int) ([]byte, string, err
 		{"lifetime", strconv.Itoa(u.lifetime)},
 	} {
 		if err := w.WriteField(kv[0], kv[1]); err != nil {
-			return nil, "", err
+			return nil, nil, "", err
 		}
 	}
 	h := make(textproto.MIMEHeader)
 	h.Set("Content-Disposition", `form-data; name="file"; filename="blob"`)
 	h.Set("Content-Type", "application/octet-stream")
-	part, err := w.CreatePart(h)
+	if _, err := w.CreatePart(h); err != nil {
+		return nil, nil, "", err
+	}
+	preamble = append([]byte(nil), buf.Bytes()...)
+	epilogue = []byte("\r\n--" + w.Boundary() + "--\r\n")
+	return preamble, epilogue, w.FormDataContentType(), nil
+}
+
+type streamingChunkReader struct {
+	preamble   []byte
+	epilogue   []byte
+	fileReader *bufio.Reader
+	chunkNo    int
+	chunkLen   int64
+	totalLen   int64
+	ctx        context.Context
+	uploader   *uploader
+
+	stage     int // 0=preamble, 1=payload, 2=epilogue
+	offset    int
+	fileRead  int64
+	sentTotal int64
+
+	closeMu sync.Mutex
+	file    *os.File
+	closed  bool
+	counted int64
+}
+
+func newStreamingChunkReader(ctx context.Context, u *uploader, chunkNo, totalChunks int, boundary string) (*streamingChunkReader, string, error) {
+	start := int64(chunkNo) * u.chunkSize
+	chunkLen := u.chunkSize
+	if rem := u.totalSize - start; rem < chunkLen {
+		chunkLen = rem
+	}
+	if chunkLen < 0 {
+		return nil, "", fmt.Errorf("invalid chunk range for chunk %d", chunkNo)
+	}
+	preamble, epilogue, contentType, err := u.buildChunkEnvelope(chunkNo, totalChunks, boundary)
 	if err != nil {
 		return nil, "", err
 	}
-	if _, err := io.CopyN(part, f, length); err != nil && !errors.Is(err, io.EOF) {
+	f, err := os.Open(u.filePath)
+	if err != nil {
 		return nil, "", err
 	}
-	if err := w.Close(); err != nil {
-		return nil, "", err
+	section := io.NewSectionReader(f, start, chunkLen)
+	bufSize := int64(chunkStreamBufSize)
+	if chunkLen < bufSize {
+		bufSize = chunkLen
 	}
-	return buf.Bytes(), w.FormDataContentType(), nil
+	if bufSize < 16 {
+		bufSize = 16
+	}
+	r := &streamingChunkReader{
+		preamble:   preamble,
+		epilogue:   epilogue,
+		file:       f,
+		fileReader: bufio.NewReaderSize(section, int(bufSize)),
+		chunkNo:    chunkNo,
+		chunkLen:   chunkLen,
+		totalLen:   int64(len(preamble)) + chunkLen + int64(len(epilogue)),
+		ctx:        ctx,
+		uploader:   u,
+	}
+	return r, contentType, nil
 }
 
-type gatedReader struct {
-	data     []byte
-	offset   int
-	chunkNo  int
-	ctx      context.Context
-	uploader *uploader
-	counted  int64
+func (r *streamingChunkReader) closeFile() {
+	r.closeMu.Lock()
+	f := r.file
+	r.file = nil
+	r.closeMu.Unlock()
+	if f != nil {
+		_ = f.Close()
+	}
 }
 
-func (g *gatedReader) Read(p []byte) (int, error) {
-	if g.ctx.Err() != nil {
-		return 0, g.ctx.Err()
+func (r *streamingChunkReader) isClosed() bool {
+	r.closeMu.Lock()
+	c := r.closed
+	r.closeMu.Unlock()
+	return c
+}
+
+func (r *streamingChunkReader) Close() error {
+	r.closeMu.Lock()
+	r.closed = true
+	f := r.file
+	r.file = nil
+	r.closeMu.Unlock()
+	if r.uploader != nil && r.uploader.cond != nil {
+		r.uploader.mu.Lock()
+		r.uploader.cond.Broadcast()
+		r.uploader.mu.Unlock()
 	}
-	if g.uploader.isFailed() {
+	if f != nil {
+		return f.Close()
+	}
+	return nil
+}
+
+func (r *streamingChunkReader) resetProgress() {
+	r.closeMu.Lock()
+	r.closed = true
+	f := r.file
+	r.file = nil
+	counted := r.counted
+	r.counted = 0
+	r.closeMu.Unlock()
+	if r.uploader != nil && r.uploader.cond != nil {
+		r.uploader.mu.Lock()
+		r.uploader.cond.Broadcast()
+		r.uploader.mu.Unlock()
+	}
+	if f != nil {
+		_ = f.Close()
+	}
+	if counted > 0 {
+		r.uploader.totalSent.Add(-counted)
+	}
+}
+
+func (r *streamingChunkReader) addPayloadProgress(n int) {
+	if n <= 0 {
+		return
+	}
+	r.closeMu.Lock()
+	if r.closed {
+		r.closeMu.Unlock()
+		return
+	}
+	r.counted += int64(n)
+	cur := r.uploader.totalSent.Add(int64(n))
+	r.closeMu.Unlock()
+	if r.uploader.onProgress != nil {
+		if cur > r.uploader.totalSize {
+			cur = r.uploader.totalSize
+		}
+		r.uploader.onProgress("upload", r.uploader.uploadName, cur, r.uploader.totalSize)
+	}
+}
+
+func (r *streamingChunkReader) Read(p []byte) (int, error) {
+	if r.ctx.Err() != nil {
+		_ = r.Close()
+		return 0, r.ctx.Err()
+	}
+	if r.uploader.isFailed() {
+		_ = r.Close()
 		return 0, errors.New("upload aborted")
 	}
-	remaining := len(g.data) - g.offset
-	if remaining <= 0 {
+	if r.isClosed() {
+		return 0, os.ErrClosed
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+
+	rem := r.totalLen - r.sentTotal
+	if rem <= 0 {
+		r.closeFile()
 		return 0, io.EOF
 	}
-	tick := 128 * 1024
-	if len(p) < tick {
-		tick = len(p)
-	}
-	end := g.offset + tick
-	if end >= len(g.data) {
+	if rem > 1 {
 		// Hold back the final byte until chunkNo == currentChunk so net/http's
 		// io.LimitReader(ContentLength) cannot bypass the strict completion barrier.
-		if remaining > 1 {
-			end = len(g.data) - 1
-		} else {
-			g.uploader.mu.Lock()
-			for g.chunkNo != g.uploader.currentChunk && !g.uploader.failed {
-				if g.ctx.Err() != nil {
-					g.uploader.mu.Unlock()
-					return 0, g.ctx.Err()
+		maxRead := rem - 1
+		if maxRead > progressTickSize {
+			maxRead = progressTickSize
+		}
+		if int64(len(p)) > maxRead {
+			p = p[:maxRead]
+		}
+	} else {
+		r.uploader.mu.Lock()
+		for r.chunkNo != r.uploader.currentChunk && !r.uploader.failed {
+			if r.ctx.Err() != nil {
+				r.uploader.mu.Unlock()
+				_ = r.Close()
+				return 0, r.ctx.Err()
+			}
+			if r.isClosed() {
+				r.uploader.mu.Unlock()
+				return 0, os.ErrClosed
+			}
+			r.uploader.cond.Wait()
+		}
+		failed := r.uploader.failed
+		ctxErr := r.ctx.Err()
+		r.uploader.mu.Unlock()
+		if failed {
+			_ = r.Close()
+			return 0, errors.New("upload aborted")
+		}
+		if ctxErr != nil {
+			_ = r.Close()
+			return 0, ctxErr
+		}
+		if r.isClosed() {
+			return 0, os.ErrClosed
+		}
+		p = p[:1]
+	}
+
+	for {
+		switch r.stage {
+		case 0:
+			if r.offset >= len(r.preamble) {
+				r.stage = 1
+				r.offset = 0
+				continue
+			}
+			n := copy(p, r.preamble[r.offset:])
+			r.offset += n
+			r.sentTotal += int64(n)
+			if r.offset >= len(r.preamble) {
+				r.stage = 1
+				r.offset = 0
+			}
+			return n, nil
+		case 1:
+			n, err := r.fileReader.Read(p)
+			if n > 0 {
+				r.fileRead += int64(n)
+				r.sentTotal += int64(n)
+				r.addPayloadProgress(n)
+				if errors.Is(err, io.EOF) {
+					r.closeFile()
+					if r.fileRead < r.chunkLen {
+						return n, io.ErrUnexpectedEOF
+					}
+					r.stage = 2
+					r.offset = 0
+					return n, nil
 				}
-				g.uploader.cond.Wait()
+				if err != nil {
+					r.closeFile()
+					return n, err
+				}
+				if r.fileRead >= r.chunkLen {
+					r.closeFile()
+					r.stage = 2
+					r.offset = 0
+				}
+				return n, nil
 			}
-			failed := g.uploader.failed
-			ctxErr := g.ctx.Err()
-			g.uploader.mu.Unlock()
-			if failed {
-				return 0, errors.New("upload aborted")
+			if errors.Is(err, io.EOF) {
+				r.closeFile()
+				if r.fileRead < r.chunkLen {
+					return 0, io.ErrUnexpectedEOF
+				}
+				r.stage = 2
+				r.offset = 0
+				continue
 			}
-			if ctxErr != nil {
-				return 0, ctxErr
+			if err != nil {
+				r.closeFile()
+				return 0, err
 			}
-			end = len(g.data)
+		case 2:
+			if r.offset >= len(r.epilogue) {
+				r.closeFile()
+				return 0, io.EOF
+			}
+			n := copy(p, r.epilogue[r.offset:])
+			r.offset += n
+			r.sentTotal += int64(n)
+			if r.offset >= len(r.epilogue) {
+				r.closeFile()
+			}
+			return n, nil
+		default:
+			r.closeFile()
+			return 0, io.EOF
 		}
 	}
-	n := copy(p, g.data[g.offset:end])
-	g.offset += n
-	g.counted += int64(n)
-	cur := g.uploader.totalSent.Add(int64(n))
-	if g.uploader.onProgress != nil {
-		if cur > g.uploader.totalSize {
-			cur = g.uploader.totalSize
-		}
-		g.uploader.onProgress("upload", g.uploader.uploadName, cur, g.uploader.totalSize)
-	}
-	return n, nil
 }
 
 func (u *uploader) uploadChunk(ctx context.Context, chunkNo, totalChunks int) error {
-	if u.isFailed() || ctx.Err() != nil {
+	if failed, ferr := u.getFailedErr(); failed {
+		if ferr != nil {
+			return ferr
+		}
+		return errors.New("upload aborted")
+	}
+	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	body, contentType, err := u.buildChunkBody(chunkNo, totalChunks)
-	if err != nil {
-		return err
-	}
+	stopWake := context.AfterFunc(ctx, func() {
+		u.mu.Lock()
+		u.cond.Broadcast()
+		u.mu.Unlock()
+	})
+	defer stopWake()
+
 	endpoint := fmt.Sprintf("https://%s/upload_chunk.php", u.server)
-	var parsed uploadResult
+	var finalResult uploadResult
 
 	for attempt := 1; attempt <= MaxChunkRetries; attempt++ {
-		if u.isFailed() {
-			return u.firstErr
+		if failed, ferr := u.getFailedErr(); failed {
+			if ferr != nil {
+				return ferr
+			}
+			return errors.New("upload aborted")
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		r := &gatedReader{data: body, chunkNo: chunkNo, ctx: ctx, uploader: u}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, r)
+		r, contentType, err := newStreamingChunkReader(ctx, u, chunkNo, totalChunks, "")
 		if err != nil {
 			return err
 		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, r)
+		if err != nil {
+			_ = r.Close()
+			return err
+		}
 		req.Header.Set("Content-Type", contentType)
-		req.ContentLength = int64(len(body))
+		req.ContentLength = r.totalLen
 
+		var parsed uploadResult
 		resp, err := u.client.Do(req)
 		if err == nil {
 			rb, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
@@ -231,11 +451,11 @@ func (u *uploader) uploadChunk(ctx context.Context, chunkNo, totalChunks int) er
 			}
 		}
 		if err == nil {
+			_ = r.Close()
+			finalResult = parsed
 			break
 		}
-		if r.counted > 0 {
-			u.totalSent.Add(-r.counted)
-		}
+		r.resetProgress()
 		if u.isFailed() || ctx.Err() != nil {
 			return err
 		}
@@ -258,19 +478,19 @@ func (u *uploader) uploadChunk(ctx context.Context, chunkNo, totalChunks int) er
 
 	u.mu.Lock()
 	u.currentChunk++
-	if parsed.URL != "" {
-		cp := parsed
+	if finalResult.URL != "" {
+		cp := finalResult
 		u.result = &cp
 	}
-	if parsed.Status != 0 {
+	if finalResult.Status != 0 {
 		u.failed = true
-		u.firstErr = fmt.Errorf("上传出错 (status=%d)", parsed.Status)
+		u.firstErr = fmt.Errorf("上传出错 (status=%d)", finalResult.Status)
 	}
 	u.cond.Broadcast()
 	errOut := u.firstErr
 	u.mu.Unlock()
 
-	if parsed.Status != 0 {
+	if finalResult.Status != 0 {
 		return errOut
 	}
 	return nil
@@ -281,10 +501,10 @@ func (u *uploader) upload(ctx context.Context) (*uploadResult, error) {
 	if u.uploadName == "" {
 		u.uploadName = filepath.Base(u.filePath)
 	}
-	if u.workers <= 0 {
+	if u.workers < 1 {
 		u.workers = UploadWorkers
 	}
-	if u.chunkSize <= 0 {
+	if u.chunkSize < 1 {
 		u.chunkSize = UploadChunkSize
 	}
 	u.token = randomToken()
@@ -297,7 +517,7 @@ func (u *uploader) upload(ctx context.Context) (*uploadResult, error) {
 		return nil, fmt.Errorf("gigafile 暂不支持上传 0 字节文件: %s", u.uploadName)
 	}
 	u.totalSize = stat.Size()
-	totalChunks := int(math.Ceil(float64(u.totalSize) / float64(u.chunkSize)))
+	totalChunks := int((u.totalSize + u.chunkSize - 1) / u.chunkSize)
 
 	if u.logf != nil {
 		u.logf(fmt.Sprintf("  远端文件名: %s", u.uploadName))
@@ -356,11 +576,11 @@ func (u *uploader) upload(ctx context.Context) (*uploadResult, error) {
 		wg.Wait()
 	}
 
-	if uploadCtx.Err() != nil && u.firstErr == nil {
-		return nil, uploadCtx.Err()
+	if failed, ferr := u.getFailedErr(); failed {
+		return nil, ferr
 	}
-	if u.failed {
-		return nil, u.firstErr
+	if uploadCtx.Err() != nil {
+		return nil, uploadCtx.Err()
 	}
 	if u.result == nil || u.result.URL == "" {
 		return nil, errors.New("上传失败：未收到有效的返回链接")

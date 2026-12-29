@@ -29,6 +29,8 @@ type Settings struct {
 	KeepTemp          bool   `json:"keep_temp"`
 	TempDir           string `json:"temp_dir"`
 	GigafileMultiMode string `json:"gigafile_multi_mode"` // "matomete", "separate"
+	GigafileChunkMB   int    `json:"gigafile_chunk_mb"`
+	GigafileWorkers   int    `json:"gigafile_workers"`
 
 	// Transfer.it / MEGA account session state
 	MegaEmail        string `json:"mega_email"`
@@ -49,6 +51,8 @@ func DefaultSettings() Settings {
 		Verify:            true,
 		KeepTemp:          false,
 		GigafileMultiMode: "matomete",
+		GigafileChunkMB:   10,
+		GigafileWorkers:   4,
 		TransferitUseZip:  true,
 	}
 }
@@ -103,6 +107,16 @@ func normalizeSettings(s Settings) Settings {
 	}
 	if s.GigafileMultiMode != "matomete" && s.GigafileMultiMode != "separate" {
 		s.GigafileMultiMode = "matomete"
+	}
+	if s.GigafileChunkMB <= 0 {
+		s.GigafileChunkMB = 10
+	} else if s.GigafileChunkMB > 512 {
+		s.GigafileChunkMB = 512
+	}
+	if s.GigafileWorkers <= 0 {
+		s.GigafileWorkers = 4
+	} else if s.GigafileWorkers > 16 {
+		s.GigafileWorkers = 16
 	}
 	if s.Theme != "system" && s.Theme != "light" && s.Theme != "dark" {
 		s.Theme = "system"

@@ -276,6 +276,37 @@
             <span>Transfer.it 优先使用服务端预打包 ZIP Range 快速下载（失败自动回退）</span>
             <input id="setZipChk" type="checkbox" checked />
           </label>
+          <div class="fold-card">
+            <button id="advTransferToggle" type="button" class="fold-toggle">
+              <span class="fold-title">
+                <span id="advTransferArrow" class="meta-arrow">▸</span>
+                <span>高级传输参数（GigaFile）</span>
+              </span>
+            </button>
+            <div id="advTransferBody" class="fold-body hidden">
+              <div class="grid-2">
+                <div class="field compact">
+                  <label for="setChunkMB" class="label-sm">分块大小</label>
+                  <select id="setChunkMB" class="select full">
+                    <option value="10">10 MB</option>
+                    <option value="20">20 MB</option>
+                    <option value="50">50 MB</option>
+                    <option value="100">100 MB</option>
+                  </select>
+                </div>
+                <div class="field compact">
+                  <label for="setWorkers" class="label-sm">上传并发</label>
+                  <select id="setWorkers" class="select full">
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="4">4</option>
+                    <option value="6">6</option>
+                    <option value="8">8</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="subcard settings-card">

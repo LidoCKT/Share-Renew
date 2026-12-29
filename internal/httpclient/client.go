@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -214,6 +215,53 @@ func BytesToSizeStr(b int64) string {
 	}
 	p := math.Pow(1024, float64(i))
 	return fmt.Sprintf("%.2f %s", float64(b)/p, units[i])
+}
+
+// ParseSizeBytes parses a positive size string into bytes using base-1024 units
+// (consistent with BytesToSizeStr). Whitespace is trimmed and matching is
+// case-insensitive. A bare positive integer (e.g. "20") is interpreted as MiB.
+// Supported suffixes: B, K, KB, KiB, M, MB, MiB, G, GB, GiB.
+func ParseSizeBytes(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("大小不能为空")
+	}
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	if i == 0 {
+		return 0, fmt.Errorf("无效的大小格式 %q（需为正整数，可选单位 B/K/KB/KiB/M/MB/MiB/G/GB/GiB）", raw)
+	}
+	numStr := s[:i]
+	unit := strings.ToLower(strings.TrimSpace(s[i:]))
+
+	n, err := strconv.ParseInt(numStr, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("无效的大小数值 %q: %w", raw, err)
+	}
+	if n <= 0 {
+		return 0, fmt.Errorf("大小必须大于 0: %q", raw)
+	}
+
+	var mult int64
+	switch unit {
+	case "", "m", "mb", "mib":
+		mult = 1024 * 1024
+	case "b":
+		mult = 1
+	case "k", "kb", "kib":
+		mult = 1024
+	case "g", "gb", "gib":
+		mult = 1024 * 1024 * 1024
+	default:
+		return 0, fmt.Errorf("不支持的大小单位 %q（支持 B/K/KB/KiB/M/MB/MiB/G/GB/GiB）", s[i:])
+	}
+
+	if n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("大小数值溢出: %q", raw)
+	}
+	return n * mult, nil
 }
 
 // FormatInts joins integer values with sep.
