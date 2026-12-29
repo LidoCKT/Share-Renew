@@ -12,7 +12,7 @@ func TestSettingsAndHistoryStore(t *testing.T) {
 	if !s.RememberProxy || !s.AutoClipboard || !s.Verify || !s.TransferitUseZip {
 		t.Fatalf("unexpected defaults: %+v", s)
 	}
-	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 4 {
+	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 8 {
 		t.Fatalf("unexpected gigafile defaults: chunkMB=%d workers=%d", s.GigafileChunkMB, s.GigafileWorkers)
 	}
 	s.Proxy = "socks5h://127.0.0.1:1080"
@@ -21,7 +21,7 @@ func TestSettingsAndHistoryStore(t *testing.T) {
 	s.MegaSavePassword = false
 	s.MegaPassword = "secret-must-be-cleared"
 	s.GigafileChunkMB = 50
-	s.GigafileWorkers = 8
+	s.GigafileWorkers = 12
 	if err := SaveSettingsToDir(dir, s); err != nil {
 		t.Fatalf("save settings: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestSettingsAndHistoryStore(t *testing.T) {
 	if loaded.Proxy != s.Proxy || loaded.MegaSession != "sid123" || loaded.MegaPassword != "" {
 		t.Fatalf("unexpected loaded settings: %+v", loaded)
 	}
-	if loaded.GigafileChunkMB != 50 || loaded.GigafileWorkers != 8 {
+	if loaded.GigafileChunkMB != 50 || loaded.GigafileWorkers != 12 {
 		t.Fatalf("unexpected loaded gigafile settings: chunkMB=%d workers=%d", loaded.GigafileChunkMB, loaded.GigafileWorkers)
 	}
 
@@ -74,8 +74,8 @@ func TestSettingsGigafileBoundsAndLegacyJSON(t *testing.T) {
 	if s.Proxy != "http://127.0.0.1:8080" || s.Timeout != 60 || s.GigafileMultiMode != "separate" {
 		t.Fatalf("legacy fields lost: %+v", s)
 	}
-	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 4 {
-		t.Fatalf("legacy JSON should default chunk/workers to 10/4, got %d/%d", s.GigafileChunkMB, s.GigafileWorkers)
+	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 8 {
+		t.Fatalf("legacy JSON should default chunk/workers to 10/8, got %d/%d", s.GigafileChunkMB, s.GigafileWorkers)
 	}
 
 	// Zero / negative values reset to defaults.
@@ -85,8 +85,8 @@ func TestSettingsGigafileBoundsAndLegacyJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = LoadSettingsFromDir(dir)
-	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 4 {
-		t.Fatalf("non-positive values should reset to 10/4, got %d/%d", s.GigafileChunkMB, s.GigafileWorkers)
+	if s.GigafileChunkMB != 10 || s.GigafileWorkers != 8 {
+		t.Fatalf("non-positive values should reset to 10/8, got %d/%d", s.GigafileChunkMB, s.GigafileWorkers)
 	}
 
 	// Upper clamping.

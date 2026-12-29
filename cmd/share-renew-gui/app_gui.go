@@ -402,7 +402,7 @@ func (a *App) StartRenew(req RenewRequest) error {
 	}
 	workers := req.GigafileWorkers
 	if workers <= 0 {
-		workers = 4
+		workers = 8
 	} else if workers > 16 {
 		workers = 16
 	}

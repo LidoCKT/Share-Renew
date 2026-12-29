@@ -52,7 +52,7 @@ func DefaultSettings() Settings {
 		KeepTemp:          false,
 		GigafileMultiMode: "matomete",
 		GigafileChunkMB:   10,
-		GigafileWorkers:   4,
+		GigafileWorkers:   8,
 		TransferitUseZip:  true,
 	}
 }
@@ -114,7 +114,7 @@ func normalizeSettings(s Settings) Settings {
 		s.GigafileChunkMB = 512
 	}
 	if s.GigafileWorkers <= 0 {
-		s.GigafileWorkers = 4
+		s.GigafileWorkers = 8
 	} else if s.GigafileWorkers > 16 {
 		s.GigafileWorkers = 16
 	}

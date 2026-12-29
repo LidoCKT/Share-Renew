@@ -100,7 +100,7 @@ func run(rawArgs []string) int {
 	fs.IntVar(&lifetime, "lifetime", 0, "GigaFile 保存期限天数")
 	fs.StringVar(&multiMode, "multi", "", "GigaFile 多文件输出: matomete | separate")
 	fs.StringVar(&chunkSizeRaw, "chunk-size", "", "GigaFile 上传分块大小（默认 10MB，如 20MB/50MiB 或 20）")
-	fs.IntVar(&workers, "workers", 0, "GigaFile 上传并发数（默认 4，范围 1-16）")
+	fs.IntVar(&workers, "workers", 0, "GigaFile 上传并发数（默认 8，范围 1-16）")
 
 	// Transfer.it options
 	fs.StringVar(&tiTitle, "title", "", "Transfer.it 新标题（默认保留原标题）")
@@ -141,7 +141,7 @@ func run(rawArgs []string) int {
 		fmt.Fprintf(out, "  --lifetime int           %s\n", gfNote)
 		fmt.Fprintln(out, "  --multi string           多文件输出方式: matomete=打包单链接, separate=各自独立")
 		fmt.Fprintln(out, "  --chunk-size string      上传分块大小（默认 10MB，范围 1MiB-512MiB，如 20MB/100MiB 或 20）")
-		fmt.Fprintln(out, "  --workers int            上传并发数（默认 4，范围 1-16）")
+		fmt.Fprintln(out, "  --workers int            上传并发数（默认 8，范围 1-16）")
 		fmt.Fprintln(out, "\nTransfer.it 选项:")
 		fmt.Fprintln(out, "  --title string           覆盖新链接标题（默认保留原标题）")
 		fmt.Fprintln(out, "  --message string         覆盖新链接留言（默认保留原留言）")
@@ -218,7 +218,7 @@ func run(rawArgs []string) int {
 		chunkSizeBytes = sz
 	}
 	if workers < 0 || workers > 16 {
-		fmt.Fprintf(os.Stderr, "ERROR: --workers 必须在 0 到 16 之间（当前: %d；0 表示默认 4）\n", workers)
+		fmt.Fprintf(os.Stderr, "ERROR: --workers 必须在 0 到 16 之间（当前: %d；0 表示默认 8）\n", workers)
 		return 1
 	}
 	proxyURL, err := httpclient.NormalizeProxyURL(proxyRaw)

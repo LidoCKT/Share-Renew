@@ -17,7 +17,7 @@ const (
 	PlatformName    = "gigafile"
 	ChunkCopySize   = 1024 * 1024
 	UploadChunkSize = 10 * 1024 * 1024
-	UploadWorkers   = 4
+	UploadWorkers   = 8
 	MaxChunkRetries = 5
 )
 

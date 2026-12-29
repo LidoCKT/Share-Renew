@@ -538,7 +538,7 @@
         new_password: $("tiNewPassInput").value || "",
         use_account: tiIdentity === "account",
         gigafile_chunk_mb: parseInt($("setChunkMB").value, 10) || 10,
-        gigafile_workers: parseInt($("setWorkers").value, 10) || 4,
+        gigafile_workers: parseInt($("setWorkers").value, 10) || 8,
       };
 
       setRunning(true);
@@ -651,7 +651,7 @@
         temp_dir: $("setTempDir").dataset.raw || "",
         gigafile_multi_mode: multiMode,
         gigafile_chunk_mb: parseInt($("setChunkMB").value, 10) || 10,
-        gigafile_workers: parseInt($("setWorkers").value, 10) || 4,
+        gigafile_workers: parseInt($("setWorkers").value, 10) || 8,
         transferit_use_zip: $("setZipChk").checked,
       };
       try {
@@ -821,7 +821,7 @@
       const chunkMB = rawChunk > 0 ? Math.min(512, Math.max(1, rawChunk)) : 10;
       setSelectWithCustom($("setChunkMB"), chunkMB, `${chunkMB} MB`);
       const rawWorkers = parseInt(s.gigafile_workers, 10);
-      const workers = rawWorkers > 0 ? Math.min(16, Math.max(1, rawWorkers)) : 4;
+      const workers = rawWorkers > 0 ? Math.min(16, Math.max(1, rawWorkers)) : 8;
       setSelectWithCustom($("setWorkers"), workers, String(workers));
       updateMetaBadge();
 
