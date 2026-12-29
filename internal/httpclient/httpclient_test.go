@@ -14,8 +14,11 @@ func TestNormalizeProxyURL(t *testing.T) {
 		{"", "", false},
 		{"127.0.0.1:1080", "socks5h://127.0.0.1:1080", false},
 		{"socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080", false},
-		{"socks4a://127.0.0.1:1080", "socks4a://127.0.0.1:1080", false},
+		{"socks5h://127.0.0.1:1080", "socks5h://127.0.0.1:1080", false},
+		{"socks4://127.0.0.1:1080", "", true},
+		{"socks4a://127.0.0.1:1080", "", true},
 		{"http://proxy.local:8080", "http://proxy.local:8080", false},
+		{"https://proxy.local:8443", "https://proxy.local:8443", false},
 		{"ftp://127.0.0.1:21", "", true},
 		{"socks5://", "", true},
 	}
@@ -29,6 +32,14 @@ func TestNormalizeProxyURL(t *testing.T) {
 		}
 		if err != nil || got != tc.want {
 			t.Errorf("NormalizeProxyURL(%q) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+func TestNewHTTPClientRejectsSOCKS4(t *testing.T) {
+	for _, raw := range []string{"socks4://127.0.0.1:1080", "socks4a://127.0.0.1:1080"} {
+		if _, err := NewHTTPClient(raw, 0); err == nil {
+			t.Errorf("NewHTTPClient(%q) expected error", raw)
 		}
 	}
 }

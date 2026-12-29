@@ -23,7 +23,7 @@ const (
 )
 
 // SupportedProxySchemes enumerates accepted proxy URL schemes.
-var SupportedProxySchemes = []string{"socks5h", "socks5", "socks4a", "socks4", "http", "https"}
+var SupportedProxySchemes = []string{"socks5h", "socks5", "http", "https"}
 
 // NormalizeProxyURL trims raw input, defaults bare host:port to socks5h://,
 // and validates the scheme.
@@ -127,19 +127,6 @@ func NewHTTPClient(proxyURL string, timeout time.Duration) (*http.Client, error)
 					return d.Dial(network, addr)
 				}
 			}
-		case "socks4", "socks4a":
-			transport.Proxy = nil
-			userID := ""
-			if u.User != nil {
-				userID = u.User.Username()
-			}
-			d := &socks4Dialer{
-				proxyAddr: u.Host,
-				userID:    userID,
-				remoteDNS: strings.ToLower(u.Scheme) == "socks4a",
-				timeout:   timeout,
-			}
-			transport.DialContext = d.DialContext
 		default:
 			return nil, fmt.Errorf("不支持的代理协议: %s", u.Scheme)
 		}
