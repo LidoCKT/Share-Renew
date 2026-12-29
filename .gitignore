@@ -6,8 +6,12 @@
 *.zip
 *.app/
 SHA256SUMS.txt
+coverage.out
 /share-renew
 /share-renew-gui
+
+# Generated Windows icon resource (built in CI from appicon.ico)
+*.syso
 
 # Runtime temp directories
 share-renew-temp/
