@@ -15,7 +15,7 @@ on:
       version:
         description: "Version string injected into binaries"
         required: false
-        default: "v1.0.2"
+        default: "v1.0.3"
         type: string
 
 permissions:
@@ -86,7 +86,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           else
-            echo "version=v1.0.2-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "version=v1.0.3-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Generate Windows GUI icon resource (.syso)
@@ -161,7 +161,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           else
-            echo "version=v1.0.2-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "version=v1.0.3-dev-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Build macOS Wails WKWebView App bundles (arm64 & amd64)

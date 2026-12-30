@@ -17,7 +17,7 @@ import (
 //go:embed all:frontend/dist
 var embeddedFrontend embed.FS
 
-var version = "v1.0.2"
+var version = "v1.0.3"
 
 func main() {
 	distFS, err := fs.Sub(embeddedFrontend, "frontend/dist")

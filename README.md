@@ -60,6 +60,9 @@ share-renew account logout
 # 使用已登录的 MEGA 账号续期 Transfer.it
 share-renew https://transfer.it/t/AbCdEfGhIjKl --account --expire 365
 
+# 以 JSON 格式输出结果（适合脚本调用，过程日志输出到 stderr）
+share-renew https://43.gigafile.nu/... --json
+
 # 查看完整参数说明
 share-renew --help
 ```

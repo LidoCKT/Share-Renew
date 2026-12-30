@@ -792,7 +792,7 @@
     if (!api()) return;
     try {
       const payload = await api().Init();
-      $("versionBadge").textContent = payload.version || "v1.0.2";
+      $("versionBadge").textContent = payload.version || "v1.0.3";
       const s = payload.settings || {};
       $("setAutoClip").checked = s.auto_clipboard !== false;
       $("setTheme").value = s.theme || "system";

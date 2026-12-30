@@ -61,6 +61,18 @@ func run(rawArgs []string) int {
 		return runAccount(rawArgs[1:])
 	}
 
+	wantJSON := hasJSONFlag(rawArgs)
+	fail := func(platform, targetURL string, err error) int {
+		if wantJSON {
+			if encErr := printErrorJSON(os.Stdout, platform, targetURL, err); encErr != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: 写入 JSON 失败: %v（原始错误: %v）\n", encErr, err)
+			}
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		return 1
+	}
+
 	wantHelp, preProxy := preScanHelpAndProxy(rawArgs)
 	var gfHelpLifetimes []int
 	var gfHelpLive bool
@@ -73,45 +85,57 @@ func run(rawArgs []string) int {
 		return 0
 	}
 	if err != nil {
+		if wantJSON {
+			return fail("", "", err)
+		}
 		if !printed {
 			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
 		}
 		return 1
 	}
+	wantJSON = cfg.jsonOut
 	if cfg.showVer {
+		if cfg.jsonOut {
+			if err := printVersionJSON(os.Stdout, version); err != nil {
+				fmt.Fprintf(os.Stderr, "ERROR: 写入 JSON 失败: %v\n", err)
+				return 1
+			}
+			return 0
+		}
 		fmt.Printf("Share-Renew %s\n", version)
 		return 0
+	}
+
+	logOut := os.Stdout
+	if cfg.jsonOut {
+		logOut = os.Stderr
 	}
 
 	reg := buildRegistry()
 	p := reg.Detect(cfg.targetURL)
 	if p == nil {
-		fmt.Fprintf(os.Stderr, "ERROR: 不支持的链接: %s（目前支持 gigafile.nu/.jp 和 transfer.it/t/...）\n", cfg.targetURL)
-		return 1
+		return fail("", cfg.targetURL, fmt.Errorf("不支持的链接: %s（目前支持 gigafile.nu/.jp 和 transfer.it/t/...）", cfg.targetURL))
 	}
 	if err := validateNumericFlags(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-		return 1
+		return fail(p.Name(), cfg.targetURL, err)
 	}
 	proxyURL, err := httpclient.NormalizeProxyURL(cfg.proxyRaw)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-		return 1
+		return fail(p.Name(), cfg.targetURL, err)
 	}
 	client, err := httpclient.NewHTTPClient(proxyURL, time.Duration(cfg.timeoutSec)*time.Second)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: 初始化网络客户端失败: %v\n", err)
-		return 1
+		return fail(p.Name(), cfg.targetURL, fmt.Errorf("初始化网络客户端失败: %w", err))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Printf("Share-Renew (%s) — 识别平台: %s\n", version, p.Name())
-	fmt.Println(strings.Repeat("=", 60))
-	fmt.Printf("原链接: %s\n", cfg.targetURL)
+	fmt.Fprintf(logOut, "Share-Renew (%s) — 识别平台: %s\n", version, p.Name())
+	fmt.Fprintln(logOut, strings.Repeat("=", 60))
+	fmt.Fprintf(logOut, "原链接: %s\n", cfg.targetURL)
 	if proxyURL != "" {
-		fmt.Printf("代理: %s\n", proxyURL)
+		fmt.Fprintf(logOut, "代理: %s\n", proxyURL)
 	}
 
 	settings := store.LoadSettings()
@@ -119,114 +143,110 @@ func run(rawArgs []string) int {
 
 	if p.Name() == gigafile.PlatformName {
 		if err := engine.ValidateMultiMode(cfg.multiMode); err != nil {
-			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-			return 1
+			return fail(p.Name(), cfg.targetURL, err)
 		}
-		fmt.Println("\n=== 获取官网配置 ===")
+		fmt.Fprintln(logOut, "\n=== 获取官网配置 ===")
 		siteCfg := p.FetchConfig(ctx, client)
 		srcNote := "实时获取"
 		if !siteCfg.LifetimesLive {
 			srcNote = "兜底参考，未能实时解析"
 		}
-		fmt.Printf("官网支持有效期: %s 天 (%s)\n", httpclient.FormatInts(siteCfg.Lifetimes, "/"), srcNote)
+		fmt.Fprintf(logOut, "官网支持有效期: %s 天 (%s)\n", httpclient.FormatInts(siteCfg.Lifetimes, "/"), srcNote)
 		if siteCfg.Server != "" {
-			fmt.Printf("上传服务器: %s\n", siteCfg.Server)
+			fmt.Fprintf(logOut, "上传服务器: %s\n", siteCfg.Server)
 		}
 		chosen, err := applyCLIGigafileConfig(cfg, &uploadOpts, siteCfg)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-			return 1
+			return fail(p.Name(), cfg.targetURL, err)
 		}
-		fmt.Printf("本次有效期: %d 天\n", chosen)
+		fmt.Fprintf(logOut, "本次有效期: %d 天\n", chosen)
 	} else {
 		useAccount := cfg.useAccount || cfg.accEmail != "" || cfg.accPass != "" || cfg.accMFA != "" || cfg.saveAccPass
 		if useAccount {
-			sid, mk, email, err := ensureMegaSession(ctx, client, settings, cfg.accEmail, cfg.accPass, cfg.accMFA, cfg.saveAccPass)
+			sid, mk, email, err := ensureMegaSession(ctx, client, settings, cfg.accEmail, cfg.accPass, cfg.accMFA, cfg.saveAccPass, cfg.jsonOut)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "ERROR: MEGA 账号登录失败: %v\n", err)
-				return 1
+				return fail(p.Name(), cfg.targetURL, fmt.Errorf("MEGA 账号登录失败: %w", err))
 			}
 			uploadOpts.UseAccount = true
 			uploadOpts.MegaEmail = email
 			uploadOpts.MegaSession = sid
 			uploadOpts.MegaMaster = mk
-			fmt.Printf("上传身份: MEGA 账号 (%s)\n", email)
+			fmt.Fprintf(logOut, "上传身份: MEGA 账号 (%s)\n", email)
 		} else {
-			fmt.Println("上传身份: 匿名访客")
+			fmt.Fprintln(logOut, "上传身份: 匿名访客")
 		}
 		chosen, err := applyCLITransferitLifetime(cfg, useAccount, &uploadOpts)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-			return 1
+			return fail(p.Name(), cfg.targetURL, err)
 		}
 		if chosen == 0 {
-			fmt.Println("本次有效期: 服务端默认 / 不限制")
+			fmt.Fprintln(logOut, "本次有效期: 服务端默认 / 不限制")
 		} else {
-			fmt.Printf("本次有效期: %d 天\n", chosen)
+			fmt.Fprintf(logOut, "本次有效期: %d 天\n", chosen)
 		}
 	}
 
-	fmt.Println("\n=== 解析原链接 ===")
+	fmt.Fprintln(logOut, "\n=== 解析原链接 ===")
 	src, err := p.Peek(ctx, client, cfg.targetURL)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-		return 1
+		return fail(p.Name(), cfg.targetURL, err)
 	}
 
 	key := cfg.key
 	if p.Name() == transferit.PlatformName {
 		if src.Title != "" {
-			fmt.Printf("原标题: %s\n", src.Title)
+			fmt.Fprintf(logOut, "原标题: %s\n", src.Title)
 		}
 		if src.Message != "" {
-			fmt.Printf("原留言: %s\n", src.Message)
+			fmt.Fprintf(logOut, "原留言: %s\n", src.Message)
 		}
 		if src.HasPassword && strings.TrimSpace(key) == "" {
+			if cfg.jsonOut {
+				return fail(p.Name(), cfg.targetURL, errors.New("原链接已设密码，--json 模式下请通过 -k/--key 提供下载密码"))
+			}
 			pw, err := promptSecret("原链接已设密码，请输入下载密码: ")
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "ERROR: 读取密码失败: %v\n", err)
-				return 1
+				return fail(p.Name(), cfg.targetURL, fmt.Errorf("读取密码失败: %w", err))
 			}
 			key = pw
 		}
 		engine.MergeTransferMetadata(&uploadOpts, src, cfg.tiTitle, cfg.tiMessage)
 	}
 
-	src, err = p.ListFiles(ctx, client, src, key, func(msg string) { fmt.Println(msg) })
+	src, err = p.ListFiles(ctx, client, src, key, func(msg string) { fmt.Fprintln(logOut, msg) })
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-		return 1
+		return fail(p.Name(), cfg.targetURL, err)
 	}
-	fmt.Printf("找到 %d 个文件", len(src.Files))
+	fmt.Fprintf(logOut, "找到 %d 个文件", len(src.Files))
 	if len(src.Folders) > 0 {
-		fmt.Printf("，%d 个文件夹", len(src.Folders))
+		fmt.Fprintf(logOut, "，%d 个文件夹", len(src.Folders))
 	}
-	fmt.Println(":")
+	fmt.Fprintln(logOut, ":")
 	for i, f := range src.Files {
 		if i >= 20 {
-			fmt.Printf("  ... 其余 %d 个文件已省略\n", len(src.Files)-i)
+			fmt.Fprintf(logOut, "  ... 其余 %d 个文件已省略\n", len(src.Files)-i)
 			break
 		}
-		fmt.Printf("  %d. %s  (%s)\n", i+1, f.RelPath, f.SizeStr)
+		fmt.Fprintf(logOut, "  %d. %s  (%s)\n", i+1, f.RelPath, f.SizeStr)
 	}
 
 	if p.Name() == gigafile.PlatformName {
 		requestedMode := cfg.multiMode
-		if len(src.Files) > 1 && requestedMode == "" {
+		if len(src.Files) > 1 && requestedMode == "" && !cfg.jsonOut {
 			requestedMode = promptMultiMode()
 		}
 		mode := engine.ResolveMultiMode(len(src.Files), requestedMode)
 		if len(src.Files) > 1 {
 			if mode == engine.MultiModeMatomete {
-				fmt.Println("输出方式: 打包成单链接")
+				fmt.Fprintln(logOut, "输出方式: 打包成单链接")
 			} else {
-				fmt.Println("输出方式: 各自独立链接")
+				fmt.Fprintln(logOut, "输出方式: 各自独立链接")
 			}
 		}
 		uploadOpts.MultiMode = mode
 	}
 
-	prog := &TerminalProgress{Enabled: !cfg.noProgress}
+	prog := &TerminalProgress{Enabled: !cfg.noProgress && !cfg.jsonOut}
 	runOpts := engine.NewRunOptions(engine.RunParams{
 		Client:        client,
 		SrcProvider:   p,
@@ -241,7 +261,7 @@ func run(rawArgs []string) int {
 		SaveHistory:   false,
 		Log: func(msg string) {
 			prog.Finish()
-			fmt.Println(msg)
+			fmt.Fprintln(logOut, msg)
 		},
 		OnProgress: prog.Update,
 	})
@@ -249,35 +269,23 @@ func run(rawArgs []string) int {
 	prog.Finish()
 
 	if err != nil {
+		if cfg.jsonOut {
+			return fail(p.Name(), cfg.targetURL, fmt.Errorf("续期失败: %w", err))
+		}
 		fmt.Fprintf(os.Stderr, "\nERROR: 续期失败: %v\n", err)
 		return 1
 	}
 
+	if cfg.jsonOut {
+		if err := printOutcomeJSON(os.Stdout, cfg.targetURL, outcome); err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR: 写入 JSON 失败: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
 	printOutcome(cfg.targetURL, outcome)
 	return 0
-}
-
-func printOutcome(targetURL string, outcome *provider.RenewOutcome) {
-	fmt.Println("\n" + strings.Repeat("=", 60))
-	if outcome.Lifetime == 0 {
-		fmt.Println("续期完成!（有效期: 服务端默认）")
-	} else {
-		fmt.Printf("续期完成!（有效期 %d 天）\n", outcome.Lifetime)
-	}
-	fmt.Println(strings.Repeat("=", 60))
-	fmt.Printf("原链接: %s\n\n", targetURL)
-	for i, r := range outcome.Items {
-		sizePart := ""
-		if r.Size != "" {
-			sizePart = fmt.Sprintf("  (%s)", r.Size)
-		}
-		fmt.Printf("结果 %d: %s%s\n", i+1, r.Name, sizePart)
-		fmt.Printf("  新链接: %s\n", r.URL)
-		if r.DelKey != "" {
-			fmt.Printf("  删除码: %s\n", r.DelKey)
-		}
-		fmt.Println()
-	}
 }
 
 func runAccount(args []string) int {
@@ -362,7 +370,7 @@ func runAccount(args []string) int {
 	}
 }
 
-func ensureMegaSession(ctx context.Context, client *http.Client, s store.Settings, email, pass, mfa string, savePass bool) (string, []byte, string, error) {
+func ensureMegaSession(ctx context.Context, client *http.Client, s store.Settings, email, pass, mfa string, savePass, nonInteractive bool) (string, []byte, string, error) {
 	if email == "" && pass == "" && mfa == "" && s.MegaSession != "" && s.MegaEmail != "" {
 		return s.MegaSession, engine.DecodeMegaMasterKey(s), s.MegaEmail, nil
 	}
@@ -373,12 +381,18 @@ func ensureMegaSession(ctx context.Context, client *http.Client, s store.Setting
 		pass = s.MegaPassword
 	}
 	if email == "" {
+		if nonInteractive {
+			return "", nil, "", errors.New("缺少 MEGA 邮箱，--json 模式下请通过 --account-email 提供或先运行 share-renew account login")
+		}
 		fmt.Print("MEGA 邮箱: ")
 		reader := bufio.NewReader(os.Stdin)
 		email, _ = reader.ReadString('\n')
 		email = strings.TrimSpace(email)
 	}
 	if pass == "" {
+		if nonInteractive {
+			return "", nil, "", errors.New("缺少 MEGA 密码，--json 模式下请通过 --account-password 提供或先运行 share-renew account login")
+		}
 		var err error
 		pass, err = promptSecret("MEGA 密码: ")
 		if err != nil {
@@ -387,6 +401,9 @@ func ensureMegaSession(ctx context.Context, client *http.Client, s store.Setting
 	}
 	sid, mk, err := transferit.LoginAccount(ctx, client, email, pass, mfa)
 	if errors.Is(err, transferit.ErrMFARequired) && mfa == "" {
+		if nonInteractive {
+			return "", nil, "", errors.New("MEGA 账号需要二步验证，--json 模式下请通过 --account-mfa 提供验证码或先运行 share-renew account login")
+		}
 		fmt.Print("请输入二步验证（MFA）验证码: ")
 		reader := bufio.NewReader(os.Stdin)
 		mfa, _ = reader.ReadString('\n')

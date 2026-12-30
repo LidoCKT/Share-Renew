@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/LidoCKT/Share-Renew/internal/engine"
 	"github.com/LidoCKT/Share-Renew/internal/provider"
+	"github.com/LidoCKT/Share-Renew/internal/store"
 )
 
 func TestPreScanHelpAndProxy(t *testing.T) {
@@ -56,9 +59,12 @@ func TestParseFlags_HelpProxyTextAndVersion(t *testing.T) {
 	if !strings.Contains(helpText, version) {
 		t.Fatalf("help text missing version %q", version)
 	}
+	if !strings.Contains(helpText, "--json") {
+		t.Fatalf("help text missing --json:\n%s", helpText)
+	}
 
-	if version != "v1.0.2" {
-		t.Fatalf("version = %q, want v1.0.2", version)
+	if version != "v1.0.3" {
+		t.Fatalf("version = %q, want v1.0.3", version)
 	}
 
 	cfg, shownHelp, _, err := parseFlags([]string{"--version"}, &out, &errOut, nil, false)
@@ -167,5 +173,134 @@ func TestTerminalProgressAndTruncate(t *testing.T) {
 	}
 	if got := engine.ClampGigafileChunkMB(10); got != 10 {
 		t.Fatalf("sanity check failed")
+	}
+}
+
+func TestHasJSONFlagAndParse(t *testing.T) {
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"--json", "https://43.gigafile.nu/0728-abc"}, true},
+		{[]string{"https://43.gigafile.nu/0728-abc", "--json=true"}, true},
+		{[]string{"-json", "https://43.gigafile.nu/0728-abc"}, true},
+		{[]string{"--json", "--json=false", "https://43.gigafile.nu/0728-abc"}, false},
+		{[]string{"--json=false", "--json", "https://43.gigafile.nu/0728-abc"}, true},
+		{[]string{"--", "--json"}, false},
+		{[]string{"--title", "--json", "https://transfer.it/t/AbCd"}, false},
+	}
+	for _, tc := range cases {
+		if got := hasJSONFlag(tc.args); got != tc.want {
+			t.Fatalf("hasJSONFlag(%v) = %v, want %v", tc.args, got, tc.want)
+		}
+	}
+
+	var out, errOut bytes.Buffer
+	cfg, _, _, err := parseFlags([]string{"https://43.gigafile.nu/0728-abc", "--json"}, &out, &errOut, nil, false)
+	if err != nil {
+		t.Fatalf("parseFlags failed: %v", err)
+	}
+	if !cfg.jsonOut || cfg.targetURL != "https://43.gigafile.nu/0728-abc" {
+		t.Fatalf("unexpected cfg: %+v", cfg)
+	}
+}
+
+func TestJSONOutputs(t *testing.T) {
+	// Single item with '&' in URL (must not be HTML-escaped)
+	var buf bytes.Buffer
+	err := printOutcomeJSON(&buf, "https://43.gigafile.nu/0728-orig?a=1&b=2", &provider.RenewOutcome{
+		Platform: "gigafile",
+		Lifetime: 100,
+		Items: []store.RenewedItem{
+			{Name: "file.bin", Size: "1.5 MB", URL: "https://43.gigafile.nu/0728-new?x=1&y=2", DelKey: "1234"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("printOutcomeJSON failed: %v", err)
+	}
+	raw := buf.String()
+	if strings.Contains(raw, `\u0026`) {
+		t.Fatalf("URL should not be HTML-escaped: %s", raw)
+	}
+	var single map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &single); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, raw)
+	}
+	if single["ok"] != true ||
+		single["platform"] != "gigafile" ||
+		single["original_url"] != "https://43.gigafile.nu/0728-orig?a=1&b=2" ||
+		single["url"] != "https://43.gigafile.nu/0728-new?x=1&y=2" ||
+		single["name"] != "file.bin" ||
+		single["size"] != "1.5 MB" ||
+		single["delkey"] != "1234" ||
+		single["lifetime"] != float64(100) {
+		t.Fatalf("unexpected single JSON: %#v", single)
+	}
+
+	// Transfer.it with lifetime == 0 must explicitly include "lifetime": 0
+	buf.Reset()
+	err = printOutcomeJSON(&buf, "https://transfer.it/t/orig", &provider.RenewOutcome{
+		Platform:   "transferit",
+		Title:      "My Bundle",
+		Lifetime:   0,
+		TransferID: "tid123",
+		Items: []store.RenewedItem{
+			{Name: "a.bin", Size: "10 B", URL: "https://transfer.it/t/new1"},
+			{Name: "b.bin", Size: "20 B", URL: "https://transfer.it/t/new2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("printOutcomeJSON multi failed: %v", err)
+	}
+	var multi map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &multi); err != nil {
+		t.Fatalf("invalid multi JSON: %v", err)
+	}
+	if _, hasLife := multi["lifetime"]; !hasLife || multi["lifetime"] != float64(0) {
+		t.Fatalf("expected lifetime=0 explicitly present: %#v", multi)
+	}
+	if multi["title"] != "My Bundle" || multi["transfer_id"] != "tid123" || multi["url"] != "https://transfer.it/t/new1" {
+		t.Fatalf("unexpected multi JSON: %#v", multi)
+	}
+	if items, ok := multi["items"].([]any); !ok || len(items) != 2 {
+		t.Fatalf("expected 2 items, got %#v", multi["items"])
+	}
+
+	// nil Items -> [] (not null)
+	buf.Reset()
+	if err := printOutcomeJSON(&buf, "https://43.gigafile.nu/0728-orig", &provider.RenewOutcome{Platform: "gigafile", Lifetime: 7}); err != nil {
+		t.Fatalf("printOutcomeJSON nil items failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), `"items": []`) {
+		t.Fatalf("expected empty array for nil items, got:\n%s", buf.String())
+	}
+
+	// Error JSON
+	buf.Reset()
+	if err := printErrorJSON(&buf, "transferit", "https://transfer.it/t/orig", errors.New("boom")); err != nil {
+		t.Fatalf("printErrorJSON failed: %v", err)
+	}
+	var errObj map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &errObj); err != nil {
+		t.Fatalf("invalid error JSON: %v", err)
+	}
+	if errObj["ok"] != false || errObj["platform"] != "transferit" || errObj["original_url"] != "https://transfer.it/t/orig" || errObj["error"] != "boom" {
+		t.Fatalf("unexpected error JSON: %#v", errObj)
+	}
+	if _, hasLife := errObj["lifetime"]; hasLife {
+		t.Fatalf("error JSON must not include lifetime: %#v", errObj)
+	}
+
+	// Version JSON
+	buf.Reset()
+	if err := printVersionJSON(&buf, "v1.0.3"); err != nil {
+		t.Fatalf("printVersionJSON failed: %v", err)
+	}
+	var verObj map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &verObj); err != nil {
+		t.Fatalf("invalid version JSON: %v", err)
+	}
+	if verObj["ok"] != true || verObj["version"] != "v1.0.3" {
+		t.Fatalf("unexpected version JSON: %#v", verObj)
 	}
 }

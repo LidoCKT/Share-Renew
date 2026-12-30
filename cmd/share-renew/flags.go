@@ -19,6 +19,7 @@ type cliConfig struct {
 	tempDir        string
 	noVerify       bool
 	noProgress     bool
+	jsonOut        bool
 	keepTemp       bool
 	showVer        bool
 	lifetime       int
@@ -72,6 +73,27 @@ func preScanHelpAndProxy(rawArgs []string) (wantHelp bool, preProxy string) {
 	return wantHelp, preProxy
 }
 
+func hasJSONFlag(rawArgs []string) bool {
+	want := false
+	for i := 0; i < len(rawArgs); i++ {
+		arg := rawArgs[i]
+		if arg == "--" {
+			break
+		}
+		if cliValueFlags[arg] && !strings.Contains(arg, "=") {
+			i++
+			continue
+		}
+		switch arg {
+		case "--json", "--json=true", "-json", "-json=true":
+			want = true
+		case "--json=false", "-json=false":
+			want = false
+		}
+	}
+	return want
+}
+
 func newFlagSet(cfg *cliConfig, out, errOut io.Writer, gfHelpLifetimes []int, gfHelpLive bool) *flag.FlagSet {
 	fs := flag.NewFlagSet("share-renew", flag.ContinueOnError)
 	if errOut != nil {
@@ -85,6 +107,7 @@ func newFlagSet(cfg *cliConfig, out, errOut io.Writer, gfHelpLifetimes []int, gf
 	fs.StringVar(&cfg.tempDir, "temp-dir", "", "自定义临时下载目录")
 	fs.BoolVar(&cfg.noVerify, "no-verify", false, "跳过上传后完整性校验")
 	fs.BoolVar(&cfg.noProgress, "no-progress", false, "隐藏进度条")
+	fs.BoolVar(&cfg.jsonOut, "json", false, "以 JSON 格式输出结果到 stdout（过程日志输出到 stderr）")
 	fs.BoolVar(&cfg.keepTemp, "keep-temp", false, "完成后保留临时文件")
 	fs.BoolVar(&cfg.showVer, "version", false, "显示版本号并退出")
 
@@ -131,6 +154,7 @@ func writeUsage(out io.Writer, gfHelpLifetimes []int, gfHelpLive bool) {
 	fmt.Fprintln(out, "  --temp-dir string        自定义临时下载目录")
 	fmt.Fprintln(out, "  --no-verify              跳过上传后校验")
 	fmt.Fprintln(out, "  --no-progress            隐藏进度条")
+	fmt.Fprintln(out, "  --json                   以 JSON 格式输出结果到 stdout（适合脚本调用）")
 	fmt.Fprintln(out, "  --keep-temp              完成后保留临时下载文件")
 	fmt.Fprintln(out, "  --version                显示版本号并退出")
 	fmt.Fprintln(out, "  -h, --help               显示帮助信息")
