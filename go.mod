@@ -3,7 +3,7 @@ module github.com/LidoCKT/Share-Renew
 go 1.26.0
 
 require (
-	github.com/wailsapp/wails/v2 v2.17.5
+	github.com/wailsapp/wails/v2 v2.17.6
 	golang.org/x/net v0.65.0
 	golang.org/x/term v0.49.0
 )
